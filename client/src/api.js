@@ -1,4 +1,14 @@
-const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:4000/api';
+function resolveApiUrl() {
+  const configured = import.meta.env.VITE_API_URL || 'http://localhost:4000/api';
+  const url = new URL(configured, window.location.origin);
+  const loopbackHosts = ['localhost', '127.0.0.1', '::1'];
+  if (loopbackHosts.includes(url.hostname) && !loopbackHosts.includes(window.location.hostname)) {
+    url.hostname = window.location.hostname;
+  }
+  return url.toString().replace(/\/$/, '');
+}
+
+const API_URL = resolveApiUrl();
 
 export async function api(path, options = {}) {
   const token = localStorage.getItem('wye_token');

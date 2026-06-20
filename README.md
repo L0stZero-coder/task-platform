@@ -21,6 +21,12 @@ A warehouse task management application for admins, managers, and warehouse staf
 
 The WYE frontend runs at `http://localhost:5174` and the API at `http://localhost:4000`.
 
+## Test on phones over local Wi-Fi
+
+`npm run dev` exposes the website and API to the computer's private network. Connect the phone to the same router, find the computer's IPv4 address with `ipconfig`, then open `http://<computer-ip>:5174` on the phone. The frontend automatically uses the matching LAN address for the API.
+
+Allow TCP ports `5174` and `4000` through Windows Firewall for `LocalSubnet` only. Keep MySQL bound to localhost, do not configure router port forwarding, and use test accounts because local development traffic uses HTTP rather than encrypted HTTPS.
+
 For an existing database, apply new files in `database/migrations` in numeric order. Migration `002_recurring_tasks_notifications.sql` adds recurring schedules, generated-task links, and in-app notifications.
 
 ## Useful commands
