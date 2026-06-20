@@ -8,7 +8,7 @@ function resolveApiUrl() {
   return url.toString().replace(/\/$/, '');
 }
 
-const API_URL = resolveApiUrl();
+export const API_URL = resolveApiUrl();
 
 export async function api(path, options = {}) {
   const token = localStorage.getItem('wye_token');
@@ -23,7 +23,11 @@ export async function api(path, options = {}) {
 
   if (response.status === 204) return null;
   const body = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(body.message || 'Request failed.');
+  if (!response.ok) {
+    const error = new Error(body.message || 'Request failed.');
+    error.status = response.status;
+    throw error;
+  }
   return body;
 }
 

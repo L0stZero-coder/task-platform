@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { pool } from '../config/database.js';
 import { allowRoles } from '../middleware/auth.js';
 import { logActivity } from '../utils/activity.js';
+import { broadcastEvent } from '../utils/events.js';
 
 const router = Router();
 const roles = ['admin', 'manager', 'staff'];
@@ -81,6 +82,7 @@ router.patch('/:id', allowRoles('admin'), async (req, res) => {
   const userId = z.coerce.number().int().positive().parse(req.params.id);
   const input = updateUserSchema.parse(req.body);
   const connection = await pool.getConnection();
+  let assignmentsChanged = false;
 
   try {
     await connection.beginTransaction();
@@ -111,6 +113,7 @@ router.patch('/:id', allowRoles('admin'), async (req, res) => {
       [input.name ?? target.name, input.username ?? target.username, nextRole, nextActive, userId],
     );
     if (!nextActive || nextRole !== 'staff') {
+      assignmentsChanged = true;
       await connection.execute(
         `DELETE ta FROM task_assignees ta
          JOIN tasks t ON t.id = ta.task_id
@@ -141,6 +144,10 @@ router.patch('/:id', allowRoles('admin'), async (req, res) => {
       'SELECT id, name, username, role, is_active, created_at FROM users WHERE id = ?',
       [userId],
     );
+    if (assignmentsChanged) {
+      broadcastEvent('tasks.changed', { action: 'assignees_changed' });
+      broadcastEvent('schedules.changed', { action: 'assignees_changed' });
+    }
     return res.json({ user: userResponse(updatedRows[0]) });
   } catch (error) {
     await connection.rollback();

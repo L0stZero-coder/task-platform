@@ -4,6 +4,7 @@ import { api } from '../api.js';
 import PageHeader from '../components/PageHeader.jsx';
 import RecurringTaskModal from '../components/RecurringTaskModal.jsx';
 import { useAuth } from '../context/AuthContext.jsx';
+import { useRealtime } from '../context/RealtimeContext.jsx';
 
 function formatDate(value) {
   if (!value) return 'Not generated yet';
@@ -12,6 +13,7 @@ function formatDate(value) {
 
 export default function RecurringTasksPage() {
   const { user } = useAuth();
+  const { scheduleRevision, taskRevision } = useRealtime();
   const [schedules, setSchedules] = useState([]);
   const [users, setUsers] = useState([]);
   const [editing, setEditing] = useState(null);
@@ -20,8 +22,9 @@ export default function RecurringTasksPage() {
   const [running, setRunning] = useState(false);
   const [error, setError] = useState('');
 
-  const load = useCallback(async () => {
-    setLoading(true); setError('');
+  const load = useCallback(async ({ background = false } = {}) => {
+    if (!background) setLoading(true);
+    setError('');
     try {
       const [scheduleData, userData] = await Promise.all([api('/recurring-tasks'), api('/users')]);
       setSchedules(scheduleData.schedules);
@@ -29,11 +32,14 @@ export default function RecurringTasksPage() {
     } catch (requestError) {
       setError(requestError.message);
     } finally {
-      setLoading(false);
+      if (!background) setLoading(false);
     }
   }, []);
 
   useEffect(() => { load(); }, [load]);
+  useEffect(() => {
+    if (scheduleRevision || taskRevision) load({ background: true });
+  }, [load, scheduleRevision, taskRevision]);
 
   async function toggle(schedule) {
     try {

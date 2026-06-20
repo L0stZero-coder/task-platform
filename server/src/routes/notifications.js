@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import { pool } from '../config/database.js';
+import { broadcastEvent } from '../utils/events.js';
 
 const router = Router();
 const listSchema = z.object({
@@ -35,6 +36,7 @@ router.post('/read-all', async (req, res) => {
     'UPDATE notifications SET read_at = NOW() WHERE user_id = ? AND read_at IS NULL',
     [req.user.id],
   );
+  broadcastEvent('notifications.changed', { userId: req.user.id, action: 'read_all' });
   res.json({ updated: result.affectedRows });
 });
 
@@ -49,6 +51,7 @@ router.patch('/:id/read', async (req, res) => {
     const [existing] = await pool.execute('SELECT id FROM notifications WHERE id = ? AND user_id = ?', [notificationId, req.user.id]);
     if (!existing[0]) return res.status(404).json({ message: 'Notification not found.' });
   }
+  broadcastEvent('notifications.changed', { userId: req.user.id, action: read ? 'read' : 'unread' });
   return res.json({ id: notificationId, read });
 });
 

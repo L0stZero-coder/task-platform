@@ -3,6 +3,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { api } from '../api.js';
 import PageHeader from '../components/PageHeader.jsx';
+import { useRealtime } from '../context/RealtimeContext.jsx';
 
 const icons = {
   task_assigned: BellRing,
@@ -18,21 +19,26 @@ function changed() {
 }
 
 export default function NotificationsPage() {
+  const { notificationRevision } = useRealtime();
   const [notifications, setNotifications] = useState([]);
   const [unreadOnly, setUnreadOnly] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 
-  const load = useCallback(async () => {
-    setLoading(true); setError('');
+  const load = useCallback(async ({ background = false } = {}) => {
+    if (!background) setLoading(true);
+    setError('');
     try {
       const result = await api(`/notifications?unreadOnly=${unreadOnly}`);
       setNotifications(result.notifications);
     } catch (requestError) { setError(requestError.message); }
-    finally { setLoading(false); }
+    finally { if (!background) setLoading(false); }
   }, [unreadOnly]);
 
   useEffect(() => { load(); }, [load]);
+  useEffect(() => {
+    if (notificationRevision) load({ background: true });
+  }, [load, notificationRevision]);
 
   async function mark(notification, read = true) {
     try {

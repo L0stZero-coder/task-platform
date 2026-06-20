@@ -4,6 +4,7 @@ import { Link, useNavigate, useParams } from 'react-router-dom';
 import { api } from '../api.js';
 import AssigneePicker from '../components/AssigneePicker.jsx';
 import { useAuth } from '../context/AuthContext.jsx';
+import { useRealtime } from '../context/RealtimeContext.jsx';
 import { boardColumns } from './BoardPage.jsx';
 
 function toDateInput(value) {
@@ -45,6 +46,7 @@ export default function TaskPage() {
   const { taskId } = useParams();
   const navigate = useNavigate();
   const { user } = useAuth();
+  const { lastTaskEvent } = useRealtime();
   const [data, setData] = useState(null);
   const [users, setUsers] = useState([]);
   const [editForm, setEditForm] = useState(null);
@@ -57,8 +59,9 @@ export default function TaskPage() {
   const canManage = user.role === 'admin' || user.role === 'manager';
   const isAdmin = user.role === 'admin';
 
-  const load = useCallback(async () => {
-    setLoading(true); setError('');
+  const load = useCallback(async ({ background = false } = {}) => {
+    if (!background) setLoading(true);
+    setError('');
     try {
       const requests = [api(`/tasks/${taskId}`)];
       if (canManage) requests.push(api('/users'));
@@ -74,12 +77,22 @@ export default function TaskPage() {
       });
     } catch (requestError) {
       setError(requestError.message);
+      if (requestError.status === 403 || requestError.status === 404) setData(null);
     } finally {
-      setLoading(false);
+      if (!background) setLoading(false);
     }
   }, [canManage, taskId]);
 
   useEffect(() => { load(); }, [load]);
+  useEffect(() => {
+    if (!lastTaskEvent) return;
+    if (lastTaskEvent.taskId && Number(lastTaskEvent.taskId) !== Number(taskId)) return;
+    if (editing || saving) {
+      setNotice('This task changed on another device. Finish or cancel editing to refresh it.');
+      return;
+    }
+    load({ background: true });
+  }, [editing, lastTaskEvent, load, saving, taskId]);
 
   const activeStaff = users.filter((person) => person.role === 'staff'
     && (person.is_active || data?.task.assignedUserIds?.includes(Number(person.id))));

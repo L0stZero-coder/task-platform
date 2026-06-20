@@ -3,9 +3,11 @@ import { BarChart3, Bell, ClipboardList, LayoutDashboard, LogOut, Menu, Repeat2,
 import { NavLink, Outlet } from 'react-router-dom';
 import { api } from '../api.js';
 import { useAuth } from '../context/AuthContext.jsx';
+import { useRealtime } from '../context/RealtimeContext.jsx';
 
 export default function AppLayout() {
   const { user, logout } = useAuth();
+  const { notificationRevision } = useRealtime();
   const [open, setOpen] = useState(false);
   const [unread, setUnread] = useState(0);
   const loadUnread = useCallback(() => {
@@ -18,6 +20,10 @@ export default function AppLayout() {
     window.addEventListener('wye-notifications-changed', loadUnread);
     return () => { clearInterval(timer); window.removeEventListener('wye-notifications-changed', loadUnread); };
   }, [loadUnread]);
+
+  useEffect(() => {
+    if (notificationRevision) loadUnread();
+  }, [loadUnread, notificationRevision]);
 
   const links = [
     { to: '/board', label: 'Task board', icon: ClipboardList },

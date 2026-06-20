@@ -1,5 +1,6 @@
 import { pool } from '../config/database.js';
 import { logActivity } from '../utils/activity.js';
+import { broadcastEvent } from '../utils/events.js';
 import { notifyAssignments } from '../utils/notifications.js';
 
 const recurrenceMs = { daily: 24 * 60 * 60 * 1000, weekly: 7 * 24 * 60 * 60 * 1000 };
@@ -18,6 +19,7 @@ async function generateRecurringTasks(connection) {
   let created = 0;
 
   for (const item of schedules) {
+    const generatedTaskIds = [];
     await connection.beginTransaction();
     try {
       const [rows] = await connection.execute(
@@ -70,6 +72,7 @@ async function generateRecurringTasks(connection) {
             scheduleId: schedule.id,
             scheduledFor: occurrence.toISOString(),
           }, connection);
+          generatedTaskIds.push(result.insertId);
           created += 1;
         }
         lastRun = occurrence;
@@ -84,6 +87,9 @@ async function generateRecurringTasks(connection) {
         );
       }
       await connection.commit();
+      for (const taskId of generatedTaskIds) {
+        broadcastEvent('tasks.changed', { taskId, action: 'recurring_task_generated' });
+      }
     } catch (error) {
       await connection.rollback();
       throw error;
@@ -126,6 +132,9 @@ export async function processAutomation() {
     if (!lockAcquired) return { skipped: true, recurringTasksCreated: 0, dueSoon: 0, overdue: 0 };
     const recurringTasksCreated = await generateRecurringTasks(connection);
     const notifications = await generateDeadlineNotifications(connection);
+    if (notifications.dueSoon || notifications.overdue) {
+      broadcastEvent('notifications.changed', { action: 'deadline_notifications' });
+    }
     return { skipped: false, recurringTasksCreated, ...notifications };
   } finally {
     try {

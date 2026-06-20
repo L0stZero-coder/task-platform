@@ -4,6 +4,7 @@ import { pool } from '../config/database.js';
 import { allowRoles } from '../middleware/auth.js';
 import { processAutomation } from '../services/automation.js';
 import { logActivity } from '../utils/activity.js';
+import { broadcastEvent } from '../utils/events.js';
 
 const router = Router();
 const priorities = ['low', 'medium', 'high', 'urgent'];
@@ -133,6 +134,7 @@ router.post('/', async (req, res) => {
   } finally {
     connection.release();
   }
+  broadcastEvent('schedules.changed', { scheduleId, action: 'created' });
   try {
     await processAutomation();
   } catch (error) {
@@ -191,6 +193,7 @@ router.patch('/:id', async (req, res) => {
   } finally {
     connection.release();
   }
+  broadcastEvent('schedules.changed', { scheduleId, action: 'updated' });
   if (input.isActive !== false) {
     try {
       await processAutomation();
@@ -207,6 +210,7 @@ router.delete('/:id', allowRoles('admin'), async (req, res) => {
   const [result] = await pool.execute('DELETE FROM recurring_task_schedules WHERE id = ?', [scheduleId]);
   if (!result.affectedRows) return res.status(404).json({ message: 'Recurring schedule not found.' });
   await logActivity(req.user.id, 'recurring_task.deleted', { scheduleId });
+  broadcastEvent('schedules.changed', { scheduleId, action: 'deleted' });
   return res.status(204).send();
 });
 

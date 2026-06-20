@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { pool } from '../config/database.js';
 import { allowRoles } from '../middleware/auth.js';
 import { logActivity } from '../utils/activity.js';
+import { broadcastEvent } from '../utils/events.js';
 import { createNotification, notifyAssignments } from '../utils/notifications.js';
 
 const router = Router();
@@ -201,6 +202,7 @@ router.post('/', allowRoles('admin', 'manager'), async (req, res) => {
   } finally {
     connection.release();
   }
+  broadcastEvent('tasks.changed', { taskId, action: 'created' });
   const [tasks] = await pool.execute(taskQuery('WHERE t.id = ?'), [taskId]);
   return res.status(201).json({ task: normalizeTask(tasks[0]) });
 });
@@ -273,6 +275,7 @@ router.patch('/:id', allowRoles('admin', 'manager'), async (req, res) => {
   } finally {
     connection.release();
   }
+  broadcastEvent('tasks.changed', { taskId, action: 'updated' });
   const [tasks] = await pool.execute(taskQuery('WHERE t.id = ?'), [taskId]);
   return res.json({ task: normalizeTask(tasks[0]) });
 });
@@ -324,6 +327,7 @@ router.patch('/:id/status', async (req, res) => {
     }
     await logActivity(req.user.id, 'task.status_changed', { taskId, from: task.status, to: status }, connection);
     await connection.commit();
+    broadcastEvent('tasks.changed', { taskId, action: 'status_changed' });
     const [tasks] = await pool.execute(taskQuery('WHERE t.id = ?'), [taskId]);
     return res.json({ task: normalizeTask(tasks[0]) });
   } catch (error) {
@@ -343,6 +347,7 @@ router.patch('/:id/archive', allowRoles('admin'), async (req, res) => {
   );
   if (!result.affectedRows) return res.status(404).json({ message: 'Task not found.' });
   await logActivity(req.user.id, archived ? 'task.archived' : 'task.restored', { taskId });
+  broadcastEvent('tasks.changed', { taskId, action: archived ? 'archived' : 'restored' });
   const [tasks] = await pool.execute(taskQuery('WHERE t.id = ?'), [taskId]);
   return res.json({ task: normalizeTask(tasks[0]) });
 });
@@ -396,6 +401,7 @@ router.post('/:id/notes', async (req, res) => {
   } finally {
     connection.release();
   }
+  broadcastEvent('tasks.changed', { taskId, action: 'note_added' });
   return res.status(201).json({
     note: {
       id: noteId,
@@ -414,6 +420,7 @@ router.delete('/:id', allowRoles('admin'), async (req, res) => {
   const [result] = await pool.execute('DELETE FROM tasks WHERE id = ?', [taskId]);
   if (!result.affectedRows) return res.status(404).json({ message: 'Task not found.' });
   await logActivity(req.user.id, 'task.deleted', { taskId });
+  broadcastEvent('tasks.changed', { taskId, action: 'deleted' });
   return res.status(204).send();
 });
 

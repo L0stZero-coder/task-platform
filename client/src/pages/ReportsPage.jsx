@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, Navigate, NavLink, useParams } from 'react-router-dom';
 import { api, downloadApi } from '../api.js';
 import PageHeader from '../components/PageHeader.jsx';
+import { useRealtime } from '../context/RealtimeContext.jsx';
 
 const reportTypes = {
   daily: { title: 'Daily report', description: 'Tasks created today and their current progress.', days: 0 },
@@ -47,6 +48,7 @@ function Breakdown({ title, items, labels = {} }) {
 }
 
 export default function ReportsPage() {
+  const { taskRevision } = useRealtime();
   const { reportType } = useParams();
   const type = reportType || 'daily';
   const config = reportTypes[type];
@@ -66,10 +68,11 @@ export default function ReportsPage() {
     setFilters(next);
   }, [config, type]);
 
-  const load = useCallback(async () => {
+  const load = useCallback(async ({ background = false } = {}) => {
     if (!config) return;
     const requestId = ++requestIdRef.current;
-    setLoading(true); setError('');
+    if (!background) setLoading(true);
+    setError('');
     try {
       const [reportData, userData] = await Promise.all([
         api(`/reports/${type}?${queryString(type, filters)}`),
@@ -87,6 +90,9 @@ export default function ReportsPage() {
   }, [config, filters, type]);
 
   useEffect(() => { load(); }, [load]);
+  useEffect(() => {
+    if (taskRevision) load({ background: true });
+  }, [load, taskRevision]);
 
   if (!config) return <Navigate to="/reports/daily" replace />;
 

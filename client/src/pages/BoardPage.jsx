@@ -5,6 +5,7 @@ import CreateTaskModal from '../components/CreateTaskModal.jsx';
 import PageHeader from '../components/PageHeader.jsx';
 import TaskCard from '../components/TaskCard.jsx';
 import { useAuth } from '../context/AuthContext.jsx';
+import { useRealtime } from '../context/RealtimeContext.jsx';
 
 export const boardColumns = [
   { id: 'todo', title: 'To do', accent: '#a97cc6' },
@@ -17,6 +18,7 @@ const initialFilters = { priority: '', assignedUserId: '', status: '', overdue: 
 
 export default function BoardPage() {
   const { user } = useAuth();
+  const { taskRevision } = useRealtime();
   const [tasks, setTasks] = useState([]);
   const [users, setUsers] = useState([]);
   const [search, setSearch] = useState('');
@@ -27,8 +29,8 @@ export default function BoardPage() {
   const [mobileColumn, setMobileColumn] = useState('todo');
   const canManage = user.role === 'admin' || user.role === 'manager';
 
-  const load = useCallback(async () => {
-    setLoading(true);
+  const load = useCallback(async ({ background = false } = {}) => {
+    if (!background) setLoading(true);
     setError('');
     try {
       const requests = [api(`/tasks?archived=${canManage ? filters.archived : 'exclude'}`)];
@@ -39,11 +41,14 @@ export default function BoardPage() {
     } catch (requestError) {
       setError(requestError.message);
     } finally {
-      setLoading(false);
+      if (!background) setLoading(false);
     }
   }, [canManage, filters.archived]);
 
   useEffect(() => { load(); }, [load]);
+  useEffect(() => {
+    if (taskRevision) load({ background: true });
+  }, [load, taskRevision]);
 
   const filtered = useMemo(() => {
     const query = search.trim().toLowerCase();

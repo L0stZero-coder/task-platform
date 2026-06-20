@@ -1,5 +1,6 @@
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { AuthProvider, useAuth } from './context/AuthContext.jsx';
+import { RealtimeProvider } from './context/RealtimeContext.jsx';
 import AppLayout from './components/AppLayout.jsx';
 import AccountPage from './pages/AccountPage.jsx';
 import BoardPage from './pages/BoardPage.jsx';
@@ -52,5 +53,5 @@ function AppRoutes() {
 }
 
 export default function App() {
-  return <BrowserRouter><AuthProvider><AppRoutes /></AuthProvider></BrowserRouter>;
+  return <BrowserRouter><AuthProvider><RealtimeProvider><AppRoutes /></RealtimeProvider></AuthProvider></BrowserRouter>;
 }
