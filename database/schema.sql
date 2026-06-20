@@ -27,14 +27,18 @@ CREATE TABLE IF NOT EXISTS tasks (
   created_by BIGINT UNSIGNED NOT NULL,
   due_date DATETIME NULL,
   completed_at DATETIME NULL,
+  archived_at DATETIME NULL,
+  archived_by BIGINT UNSIGNED NULL,
   created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
   updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   PRIMARY KEY (id),
   KEY idx_tasks_status (status),
   KEY idx_tasks_assigned_user (assigned_user_id),
   KEY idx_tasks_due_date (due_date),
+  KEY idx_tasks_archived_at (archived_at),
   CONSTRAINT fk_tasks_assigned_user FOREIGN KEY (assigned_user_id) REFERENCES users(id) ON DELETE SET NULL,
-  CONSTRAINT fk_tasks_created_by FOREIGN KEY (created_by) REFERENCES users(id) ON DELETE RESTRICT
+  CONSTRAINT fk_tasks_created_by FOREIGN KEY (created_by) REFERENCES users(id) ON DELETE RESTRICT,
+  CONSTRAINT fk_tasks_archived_by FOREIGN KEY (archived_by) REFERENCES users(id) ON DELETE SET NULL
 );
 
 CREATE TABLE IF NOT EXISTS task_notes (

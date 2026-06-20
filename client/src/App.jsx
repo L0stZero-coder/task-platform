@@ -8,6 +8,7 @@ import LoginPage from './pages/LoginPage.jsx';
 import NotFoundPage from './pages/NotFoundPage.jsx';
 import ReportsPage from './pages/ReportsPage.jsx';
 import TeamPage from './pages/TeamPage.jsx';
+import TaskPage from './pages/TaskPage.jsx';
 
 function RoleRoute({ roles, children }) {
   const { user } = useAuth();
@@ -24,6 +25,7 @@ function ProtectedApp() {
       <Route element={<AppLayout />}>
         <Route index element={<Navigate to="/board" replace />} />
         <Route path="board" element={<BoardPage />} />
+        <Route path="tasks/:taskId" element={<TaskPage />} />
         <Route path="dashboard" element={<DashboardPage />} />
         <Route path="account" element={<AccountPage />} />
         <Route path="reports" element={<RoleRoute roles={['admin', 'manager']}><ReportsPage /></RoleRoute>} />

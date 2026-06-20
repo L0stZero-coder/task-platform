@@ -1,0 +1,178 @@
+import { AlertTriangle, Archive, ArrowLeft, CalendarDays, CheckCircle2, Clock3, Edit3, MessageSquare, RefreshCw, RotateCcw, Save, Trash2, UserRound, X } from 'lucide-react';
+import { useCallback, useEffect, useState } from 'react';
+import { Link, useNavigate, useParams } from 'react-router-dom';
+import { api } from '../api.js';
+import { useAuth } from '../context/AuthContext.jsx';
+import { boardColumns } from './BoardPage.jsx';
+
+function toDateInput(value) {
+  if (!value) return '';
+  const date = new Date(value);
+  const local = new Date(date.getTime() - date.getTimezoneOffset() * 60000);
+  return local.toISOString().slice(0, 16);
+}
+
+function formatDate(value, includeTime = false) {
+  if (!value) return 'Not set';
+  return new Date(value).toLocaleString('en-GB', includeTime
+    ? { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }
+    : { day: 'numeric', month: 'short', year: 'numeric' });
+}
+
+function activityText(item) {
+  const details = typeof item.details === 'string' ? JSON.parse(item.details) : (item.details || {});
+  const labels = {
+    'task.created': 'created this task',
+    'task.note_added': 'added a note',
+    'task.archived': 'archived this task',
+    'task.restored': 'restored this task',
+  };
+  if (item.action === 'task.status_changed') {
+    const from = boardColumns.find((column) => column.id === details.from)?.title || details.from;
+    const to = boardColumns.find((column) => column.id === details.to)?.title || details.to;
+    return `moved the task from ${from} to ${to}`;
+  }
+  if (item.action === 'task.updated') {
+    const names = { assignedUserId: 'assignee', dueDate: 'due date', title: 'title', description: 'description', priority: 'priority' };
+    const fields = (details.fields || []).map((field) => names[field] || field);
+    return `updated ${fields.join(', ') || 'task details'}`;
+  }
+  return labels[item.action] || item.action.replace('task.', '').replaceAll('_', ' ');
+}
+
+export default function TaskPage() {
+  const { taskId } = useParams();
+  const navigate = useNavigate();
+  const { user } = useAuth();
+  const [data, setData] = useState(null);
+  const [users, setUsers] = useState([]);
+  const [editForm, setEditForm] = useState(null);
+  const [note, setNote] = useState('');
+  const [editing, setEditing] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+  const canManage = user.role === 'admin' || user.role === 'manager';
+  const isAdmin = user.role === 'admin';
+
+  const load = useCallback(async () => {
+    setLoading(true); setError('');
+    try {
+      const requests = [api(`/tasks/${taskId}`)];
+      if (canManage) requests.push(api('/users'));
+      const [taskData, userData] = await Promise.all(requests);
+      setData(taskData);
+      if (userData) setUsers(userData.users);
+      setEditForm({
+        title: taskData.task.title,
+        description: taskData.task.description || '',
+        priority: taskData.task.priority,
+        assignedUserId: taskData.task.assignedUserId || '',
+        dueDate: toDateInput(taskData.task.dueDate),
+      });
+    } catch (requestError) {
+      setError(requestError.message);
+    } finally {
+      setLoading(false);
+    }
+  }, [canManage, taskId]);
+
+  useEffect(() => { load(); }, [load]);
+
+  const activeStaff = users.filter((person) => person.role === 'staff' && (person.is_active || Number(person.id) === Number(data?.task.assignedUserId)));
+
+  async function updateStatus(status) {
+    setSaving(true); setError('');
+    try {
+      const result = await api(`/tasks/${taskId}/status`, { method: 'PATCH', body: JSON.stringify({ status }) });
+      setData((current) => ({ ...current, task: result.task }));
+      setNotice('Task status updated.');
+      await load();
+    } catch (requestError) { setError(requestError.message); }
+    finally { setSaving(false); }
+  }
+
+  async function saveDetails(event) {
+    event.preventDefault(); setSaving(true); setError('');
+    try {
+      const result = await api(`/tasks/${taskId}`, {
+        method: 'PATCH',
+        body: JSON.stringify({
+          ...editForm,
+          assignedUserId: editForm.assignedUserId ? Number(editForm.assignedUserId) : null,
+          dueDate: editForm.dueDate ? new Date(editForm.dueDate).toISOString() : null,
+        }),
+      });
+      setData((current) => ({ ...current, task: result.task }));
+      setEditing(false); setNotice('Task details saved.');
+      await load();
+    } catch (requestError) { setError(requestError.message); }
+    finally { setSaving(false); }
+  }
+
+  async function addNote(event) {
+    event.preventDefault();
+    if (!note.trim()) return;
+    setSaving(true); setError('');
+    try {
+      const result = await api(`/tasks/${taskId}/notes`, { method: 'POST', body: JSON.stringify({ note }) });
+      setData((current) => ({ ...current, notes: [result.note, ...current.notes] }));
+      setNote(''); setNotice('Note added.');
+      await load();
+    } catch (requestError) { setError(requestError.message); }
+    finally { setSaving(false); }
+  }
+
+  async function setArchived(archived) {
+    setSaving(true); setError('');
+    try {
+      const result = await api(`/tasks/${taskId}/archive`, { method: 'PATCH', body: JSON.stringify({ archived }) });
+      setData((current) => ({ ...current, task: result.task }));
+      setNotice(archived ? 'Task archived.' : 'Task restored.');
+      await load();
+    } catch (requestError) { setError(requestError.message); }
+    finally { setSaving(false); }
+  }
+
+  async function deleteTask() {
+    if (!window.confirm('Permanently delete this task and all of its notes and status history?')) return;
+    setSaving(true); setError('');
+    try {
+      await api(`/tasks/${taskId}`, { method: 'DELETE' });
+      navigate('/board');
+    } catch (requestError) { setError(requestError.message); setSaving(false); }
+  }
+
+  if (loading) return <div className="page"><div className="loading-state"><RefreshCw className="spin" />Loading task…</div></div>;
+  if (!data) return <div className="page"><Link className="back-link" to="/board"><ArrowLeft size={16} />Back to board</Link><div className="empty-page"><AlertTriangle /><h2>{error || 'Task not found'}</h2></div></div>;
+
+  const { task, notes, activity, history } = data;
+  const archived = Boolean(task.archivedAt);
+  const overdue = task.dueDate && new Date(task.dueDate) < new Date() && task.status !== 'completed';
+
+  return (
+    <div className="page task-detail-page">
+      <Link className="back-link" to="/board"><ArrowLeft size={16} />Back to task board</Link>
+      <header className="task-detail-header"><div><div className="task-heading-meta"><span className={`priority ${task.priority}`}>{task.priority}</span><span>Task #{task.id}</span>{archived && <span className="archived-badge"><Archive size={12} />Archived</span>}</div><h1>{task.title}</h1><p>Created by {task.creatorName} on {formatDate(task.createdAt)}.</p></div>{canManage && !archived && <button className="secondary-button" onClick={() => setEditing(!editing)}><Edit3 size={16} />{editing ? 'Cancel editing' : 'Edit task'}</button>}</header>
+      {error && <div className="notice"><AlertTriangle size={17} />{error}<button onClick={() => setError('')}><X size={16} /></button></div>}
+      {notice && <div className="notice success"><CheckCircle2 size={17} />{notice}<button onClick={() => setNotice('')}><X size={16} /></button></div>}
+      {archived && <div className="archive-banner"><Archive size={18} /><div><strong>This task is archived</strong><span>Restore it to change status, edit details, or add notes.</span></div></div>}
+      <div className="task-detail-grid">
+        <main className="task-main-column">
+          <section className="detail-card status-card"><div><span className="eyebrow">Current stage</span><h2>{boardColumns.find((column) => column.id === task.status)?.title}</h2></div><label>Status<select value={task.status} disabled={saving || archived} onChange={(event) => updateStatus(event.target.value)}>{boardColumns.map((column) => <option key={column.id} value={column.id}>{column.title}</option>)}</select></label></section>
+          <section className="detail-card">
+            <div className="section-heading"><div><span className="eyebrow">Task information</span><h2>Details</h2></div></div>
+            {editing ? <form className="task-edit-form" onSubmit={saveDetails}><label>Title<input value={editForm.title} onChange={(event) => setEditForm({ ...editForm, title: event.target.value })} required /></label><label>Description<textarea rows="5" value={editForm.description} onChange={(event) => setEditForm({ ...editForm, description: event.target.value })} /></label><div className="form-grid"><label>Priority<select value={editForm.priority} onChange={(event) => setEditForm({ ...editForm, priority: event.target.value })}><option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option><option value="urgent">Urgent</option></select></label><label>Assignee<select value={editForm.assignedUserId} onChange={(event) => setEditForm({ ...editForm, assignedUserId: event.target.value })}><option value="">Unassigned</option>{activeStaff.map((person) => <option key={person.id} value={person.id}>{person.name}{person.is_active ? '' : ' (inactive)'}</option>)}</select></label></div><label>Due date<input type="datetime-local" value={editForm.dueDate} onChange={(event) => setEditForm({ ...editForm, dueDate: event.target.value })} /></label><button className="primary-button" disabled={saving}><Save size={16} />{saving ? 'Saving…' : 'Save task'}</button></form> : <><p className="task-description">{task.description || 'No description has been added.'}</p><div className="detail-facts"><div><UserRound size={17} /><span>Assigned to<strong>{task.assigneeName || 'Unassigned'}</strong></span></div><div className={overdue ? 'overdue' : ''}><CalendarDays size={17} /><span>Due date<strong>{formatDate(task.dueDate, true)}</strong></span></div><div><Clock3 size={17} /><span>Last updated<strong>{formatDate(task.updatedAt, true)}</strong></span></div></div></>}
+          </section>
+          <section className="detail-card notes-card"><div className="section-heading"><div><span className="eyebrow">Team conversation</span><h2>Notes <small>{notes.length}</small></h2></div></div>{!archived && <form className="note-form" onSubmit={addNote}><textarea rows="3" value={note} onChange={(event) => setNote(event.target.value)} placeholder="Add an update or useful warehouse detail…" maxLength="2000" required /><div><span>{note.length}/2000</span><button className="primary-button" disabled={saving || !note.trim()}><MessageSquare size={16} />Add note</button></div></form>}<div className="notes-list">{notes.map((item) => <article key={item.id}><span>{item.userName.split(' ').map((part) => part[0]).slice(0, 2).join('')}</span><div><header><strong>{item.userName}</strong><em>{item.userRole}</em><time>{formatDate(item.createdAt, true)}</time></header><p>{item.note}</p></div></article>)}{!notes.length && <div className="empty-notes"><MessageSquare size={20} />No notes yet.</div>}</div></section>
+        </main>
+        <aside className="task-side-column">
+          <section className="detail-card activity-card"><div className="section-heading"><div><span className="eyebrow">Audit trail</span><h2>Activity</h2></div></div><div className="activity-list">{activity.map((item) => <article key={item.id}><span /><div><p><strong>{item.userName || 'System'}</strong> {activityText(item)}</p><time>{formatDate(item.createdAt, true)}</time></div></article>)}{!activity.length && <p className="empty-activity">No activity recorded.</p>}</div></section>
+          <section className="detail-card history-card"><div className="section-heading"><div><span className="eyebrow">Movement</span><h2>Status history</h2></div></div>{history.map((item) => <article key={item.id}><span>{boardColumns.find((column) => column.id === item.oldStatus)?.title || 'New'}</span><b>→</b><span>{boardColumns.find((column) => column.id === item.newStatus)?.title}</span><small>{item.changedByName}<br />{formatDate(item.changedAt, true)}</small></article>)}{!history.length && <p className="empty-activity">No status changes yet.</p>}</section>
+          {isAdmin && <section className="detail-card admin-task-actions"><span className="eyebrow">Admin controls</span><h2>{archived ? 'Restore or delete' : 'Archive task'}</h2><p>{archived ? 'Restore this task to active work, or remove it permanently.' : 'Archived tasks leave the active board but retain their history.'}</p><button className="secondary-button" disabled={saving} onClick={() => setArchived(!archived)}>{archived ? <RotateCcw size={16} /> : <Archive size={16} />}{archived ? 'Restore task' : 'Archive task'}</button>{archived && <button className="danger-button" disabled={saving} onClick={deleteTask}><Trash2 size={16} />Delete permanently</button>}</section>}
+        </aside>
+      </div>
+    </div>
+  );
+}
