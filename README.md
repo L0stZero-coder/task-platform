@@ -21,6 +21,8 @@ A warehouse task management application for admins, managers, and warehouse staf
 
 The WYE frontend runs at `http://localhost:5174` and the API at `http://localhost:4000`.
 
+For an existing database, apply new files in `database/migrations` in numeric order. Migration `002_recurring_tasks_notifications.sql` adds recurring schedules, generated-task links, and in-app notifications.
+
 ## Useful commands
 
 ```bash
@@ -33,9 +35,11 @@ npm start
 
 ## Roles
 
-- **Admin:** user management, all task actions, dashboard and reports.
-- **Manager:** task creation and assignment, progress monitoring and reports.
-- **Staff:** view assigned tasks, move tasks through the workflow, and add notes.
+- **Admin:** user management, all task actions, recurring schedules, dashboard and reports.
+- **Manager:** task creation, assignment, recurring schedules, progress monitoring and reports.
+- **Staff:** view assigned tasks, move tasks through the workflow, add notes, and receive notifications.
+
+Daily and weekly schedules generate normal tasks automatically. Notification alerts cover assignments, due-soon and overdue work, notes, recurring-task creation, and completion updates.
 
 CSV is an export format only. MySQL is the system of record.
 

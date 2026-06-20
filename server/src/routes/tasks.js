@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { pool } from '../config/database.js';
 import { allowRoles } from '../middleware/auth.js';
 import { logActivity } from '../utils/activity.js';
+import { createNotification, notifyAssignment } from '../utils/notifications.js';
 
 const router = Router();
 const statuses = ['todo', 'in_progress', 'waiting', 'completed'];
@@ -57,6 +58,7 @@ function taskQuery(whereClause = '') {
       t.assigned_user_id AS assignedUserId, t.created_by AS createdBy,
       t.due_date AS dueDate, t.completed_at AS completedAt,
       t.archived_at AS archivedAt, t.archived_by AS archivedBy,
+      t.recurring_schedule_id AS recurringScheduleId, t.scheduled_for AS scheduledFor,
       t.created_at AS createdAt, t.updated_at AS updatedAt,
       u.name AS assigneeName, creator.name AS creatorName,
       archiver.name AS archiverName
@@ -141,41 +143,86 @@ router.get('/:id', async (req, res) => {
 router.post('/', allowRoles('admin', 'manager'), async (req, res) => {
   const input = taskSchema.parse(req.body);
   await validateAssignee(input.assignedUserId);
-  const [result] = await pool.execute(
-    `INSERT INTO tasks (title, description, priority, assigned_user_id, created_by, due_date)
-     VALUES (?, ?, ?, ?, ?, ?)`,
-    [input.title, input.description || null, input.priority, input.assignedUserId || null, req.user.id, input.dueDate ? new Date(input.dueDate) : null],
-  );
-  await logActivity(req.user.id, 'task.created', { taskId: result.insertId });
-  const [tasks] = await pool.execute(taskQuery('WHERE t.id = ?'), [result.insertId]);
-  res.status(201).json({ task: tasks[0] });
+  const connection = await pool.getConnection();
+  let taskId;
+  try {
+    await connection.beginTransaction();
+    const [result] = await connection.execute(
+      `INSERT INTO tasks (title, description, priority, assigned_user_id, created_by, due_date)
+       VALUES (?, ?, ?, ?, ?, ?)`,
+      [input.title, input.description || null, input.priority, input.assignedUserId || null, req.user.id, input.dueDate ? new Date(input.dueDate) : null],
+    );
+    taskId = result.insertId;
+    await notifyAssignment({ id: taskId, title: input.title, assignedUserId: input.assignedUserId }, connection);
+    await logActivity(req.user.id, 'task.created', { taskId }, connection);
+    await connection.commit();
+  } catch (error) {
+    await connection.rollback();
+    throw error;
+  } finally {
+    connection.release();
+  }
+  const [tasks] = await pool.execute(taskQuery('WHERE t.id = ?'), [taskId]);
+  return res.status(201).json({ task: tasks[0] });
 });
 
 router.patch('/:id', allowRoles('admin', 'manager'), async (req, res) => {
   const taskId = z.coerce.number().int().positive().parse(req.params.id);
   const input = taskUpdateSchema.parse(req.body);
-  const [existingRows] = await pool.execute('SELECT id, archived_at AS archivedAt FROM tasks WHERE id = ?', [taskId]);
-  if (!existingRows[0]) return res.status(404).json({ message: 'Task not found.' });
-  if (existingRows[0].archivedAt) return res.status(400).json({ message: 'Restore the task before editing it.' });
   if (Object.hasOwn(input, 'assignedUserId')) await validateAssignee(input.assignedUserId);
+  const connection = await pool.getConnection();
+  try {
+    await connection.beginTransaction();
+    const [existingRows] = await connection.execute(
+      'SELECT id, title, assigned_user_id AS assignedUserId, archived_at AS archivedAt FROM tasks WHERE id = ? FOR UPDATE',
+      [taskId],
+    );
+    const existing = existingRows[0];
+    if (!existing) {
+      const error = new Error('Task not found.');
+      error.status = 404;
+      throw error;
+    }
+    if (existing.archivedAt) {
+      const error = new Error('Restore the task before editing it.');
+      error.status = 400;
+      throw error;
+    }
 
-  const fields = [];
-  const values = [];
-  const mappings = {
-    title: ['title', (value) => value],
-    description: ['description', (value) => value || null],
-    priority: ['priority', (value) => value],
-    assignedUserId: ['assigned_user_id', (value) => value || null],
-    dueDate: ['due_date', (value) => value ? new Date(value) : null],
-  };
-  for (const [key, value] of Object.entries(input)) {
-    const [column, transform] = mappings[key];
-    fields.push(`${column} = ?`);
-    values.push(transform(value));
+    const fields = [];
+    const values = [];
+    const mappings = {
+      title: ['title', (value) => value],
+      description: ['description', (value) => value || null],
+      priority: ['priority', (value) => value],
+      assignedUserId: ['assigned_user_id', (value) => value || null],
+      dueDate: ['due_date', (value) => value ? new Date(value) : null],
+    };
+    for (const [key, value] of Object.entries(input)) {
+      const [column, transform] = mappings[key];
+      fields.push(`${column} = ?`);
+      values.push(transform(value));
+    }
+    values.push(taskId);
+    await connection.execute(`UPDATE tasks SET ${fields.join(', ')} WHERE id = ?`, values);
+    if (Object.hasOwn(input, 'assignedUserId') && Number(input.assignedUserId) !== Number(existing.assignedUserId)) {
+      await notifyAssignment({ id: taskId, title: input.title || existing.title, assignedUserId: input.assignedUserId }, connection);
+    }
+    if (Object.hasOwn(input, 'dueDate') || Object.hasOwn(input, 'assignedUserId')) {
+      await connection.execute(
+        `UPDATE notifications SET read_at = COALESCE(read_at, NOW())
+         WHERE task_id = ? AND type IN ('task_due_soon', 'task_overdue')`,
+        [taskId],
+      );
+    }
+    await logActivity(req.user.id, 'task.updated', { taskId, fields: Object.keys(input) }, connection);
+    await connection.commit();
+  } catch (error) {
+    await connection.rollback();
+    throw error;
+  } finally {
+    connection.release();
   }
-  values.push(taskId);
-  await pool.execute(`UPDATE tasks SET ${fields.join(', ')} WHERE id = ?`, values);
-  await logActivity(req.user.id, 'task.updated', { taskId, fields: Object.keys(input) });
   const [tasks] = await pool.execute(taskQuery('WHERE t.id = ?'), [taskId]);
   return res.json({ task: tasks[0] });
 });
@@ -188,7 +235,8 @@ router.patch('/:id/status', async (req, res) => {
   try {
     await connection.beginTransaction();
     const [rows] = await connection.execute(
-      'SELECT id, status, assigned_user_id AS assignedUserId, archived_at AS archivedAt FROM tasks WHERE id = ? FOR UPDATE',
+      `SELECT id, title, status, assigned_user_id AS assignedUserId,
+        created_by AS createdBy, archived_at AS archivedAt FROM tasks WHERE id = ? FOR UPDATE`,
       [taskId],
     );
     const task = rows[0];
@@ -207,6 +255,22 @@ router.patch('/:id/status', async (req, res) => {
       'INSERT INTO task_history (task_id, old_status, new_status, changed_by) VALUES (?, ?, ?, ?)',
       [taskId, task.status, status, req.user.id],
     );
+    if (status === 'completed') {
+      await connection.execute(
+        `UPDATE notifications SET read_at = COALESCE(read_at, NOW())
+         WHERE task_id = ? AND type IN ('task_due_soon', 'task_overdue')`,
+        [taskId],
+      );
+      if (Number(task.createdBy) !== Number(req.user.id)) {
+        await createNotification({
+          userId: task.createdBy,
+          type: 'task_completed',
+          title: 'Task completed',
+          message: task.title,
+          taskId,
+        }, connection);
+      }
+    }
     await logActivity(req.user.id, 'task.status_changed', { taskId, from: task.status, to: status }, connection);
     await connection.commit();
     const [tasks] = await pool.execute(taskQuery('WHERE t.id = ?'), [taskId]);
@@ -235,22 +299,49 @@ router.patch('/:id/archive', allowRoles('admin'), async (req, res) => {
 router.post('/:id/notes', async (req, res) => {
   const taskId = z.coerce.number().int().positive().parse(req.params.id);
   const { note } = noteSchema.parse(req.body);
-  const [rows] = await pool.execute(
-    'SELECT assigned_user_id AS assignedUserId, archived_at AS archivedAt FROM tasks WHERE id = ?',
-    [taskId],
-  );
-  const task = rows[0];
-  assertTaskAccess(task, req.user);
-  if (task.archivedAt) return res.status(400).json({ message: 'Restore the task before adding notes.' });
+  const connection = await pool.getConnection();
+  let noteId;
+  try {
+    await connection.beginTransaction();
+    const [rows] = await connection.execute(
+      `SELECT title, assigned_user_id AS assignedUserId, created_by AS createdBy,
+        archived_at AS archivedAt FROM tasks WHERE id = ? FOR UPDATE`,
+      [taskId],
+    );
+    const task = rows[0];
+    assertTaskAccess(task, req.user);
+    if (task.archivedAt) {
+      const error = new Error('Restore the task before adding notes.');
+      error.status = 400;
+      throw error;
+    }
 
-  const [result] = await pool.execute(
-    'INSERT INTO task_notes (task_id, user_id, note) VALUES (?, ?, ?)',
-    [taskId, req.user.id, note],
-  );
-  await logActivity(req.user.id, 'task.note_added', { taskId, noteId: result.insertId });
-  res.status(201).json({
+    const [result] = await connection.execute(
+      'INSERT INTO task_notes (task_id, user_id, note) VALUES (?, ?, ?)',
+      [taskId, req.user.id, note],
+    );
+    noteId = result.insertId;
+    await logActivity(req.user.id, 'task.note_added', { taskId, noteId }, connection);
+    const recipientId = Number(req.user.id) === Number(task.assignedUserId) ? task.createdBy : task.assignedUserId;
+    if (recipientId && Number(recipientId) !== Number(req.user.id)) {
+      await createNotification({
+        userId: recipientId,
+        type: 'task_note_added',
+        title: 'New task note',
+        message: task.title,
+        taskId,
+      }, connection);
+    }
+    await connection.commit();
+  } catch (error) {
+    await connection.rollback();
+    throw error;
+  } finally {
+    connection.release();
+  }
+  return res.status(201).json({
     note: {
-      id: result.insertId,
+      id: noteId,
       taskId,
       userId: req.user.id,
       note,
