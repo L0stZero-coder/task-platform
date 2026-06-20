@@ -1,0 +1,5 @@
+import { RefreshCw, Users } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { api } from '../api.js';
+import PageHeader from '../components/PageHeader.jsx';
+export default function TeamPage() { const [people, setPeople] = useState([]); const [loading, setLoading] = useState(true); useEffect(() => { api('/users').then((data) => setPeople(data.users)).finally(() => setLoading(false)); }, []); return <div className="page"><PageHeader eyebrow="People" title="Warehouse team" description="Accounts with access to this workspace." />{loading ? <div className="loading-state"><RefreshCw className="spin" />Loading team…</div> : <div className="team-grid">{people.map((person) => <article className="person-card" key={person.id}><span>{person.name.split(' ').map((part) => part[0]).slice(0, 2).join('')}</span><div><h2>{person.name}</h2><p>@{person.username}</p></div><b>{person.role}</b></article>)}{!people.length && <div className="empty-page"><Users /><h2>No team members yet</h2></div>}</div>}</div>; }
