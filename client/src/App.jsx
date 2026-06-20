@@ -1,12 +1,18 @@
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { AuthProvider, useAuth } from './context/AuthContext.jsx';
 import AppLayout from './components/AppLayout.jsx';
+import AccountPage from './pages/AccountPage.jsx';
 import BoardPage from './pages/BoardPage.jsx';
 import DashboardPage from './pages/DashboardPage.jsx';
 import LoginPage from './pages/LoginPage.jsx';
 import NotFoundPage from './pages/NotFoundPage.jsx';
 import ReportsPage from './pages/ReportsPage.jsx';
 import TeamPage from './pages/TeamPage.jsx';
+
+function RoleRoute({ roles, children }) {
+  const { user } = useAuth();
+  return roles.includes(user.role) ? children : <Navigate to="/board" replace />;
+}
 
 function ProtectedApp() {
   const { user, checking } = useAuth();
@@ -19,8 +25,9 @@ function ProtectedApp() {
         <Route index element={<Navigate to="/board" replace />} />
         <Route path="board" element={<BoardPage />} />
         <Route path="dashboard" element={<DashboardPage />} />
-        <Route path="reports" element={<ReportsPage />} />
-        <Route path="team" element={<TeamPage />} />
+        <Route path="account" element={<AccountPage />} />
+        <Route path="reports" element={<RoleRoute roles={['admin', 'manager']}><ReportsPage /></RoleRoute>} />
+        <Route path="team" element={<RoleRoute roles={['admin', 'manager']}><TeamPage /></RoleRoute>} />
       </Route>
       <Route path="*" element={<NotFoundPage />} />
     </Routes>

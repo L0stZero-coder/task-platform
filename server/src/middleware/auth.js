@@ -1,6 +1,7 @@
 import jwt from 'jsonwebtoken';
+import { pool } from '../config/database.js';
 
-export function authenticate(req, res, next) {
+export async function authenticate(req, res, next) {
   const header = req.headers.authorization;
   const token = header?.startsWith('Bearer ') ? header.slice(7) : null;
 
@@ -8,12 +9,22 @@ export function authenticate(req, res, next) {
     return res.status(401).json({ message: 'Authentication required.' });
   }
 
+  let payload;
   try {
-    req.user = jwt.verify(token, process.env.JWT_SECRET);
-    return next();
+    payload = jwt.verify(token, process.env.JWT_SECRET);
   } catch {
     return res.status(401).json({ message: 'Your session is invalid or has expired.' });
   }
+
+  const [rows] = await pool.execute(
+    'SELECT id, name, username, role FROM users WHERE id = ? AND is_active = TRUE LIMIT 1',
+    [payload.id],
+  );
+  if (!rows[0]) {
+    return res.status(401).json({ message: 'Your account is inactive or no longer exists.' });
+  }
+  req.user = rows[0];
+  return next();
 }
 
 export function allowRoles(...roles) {

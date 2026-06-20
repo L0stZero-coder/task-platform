@@ -6,19 +6,54 @@ import { allowRoles } from '../middleware/auth.js';
 import { logActivity } from '../utils/activity.js';
 
 const router = Router();
+const roles = ['admin', 'manager', 'staff'];
 
 const createUserSchema = z.object({
   name: z.string().trim().min(2).max(100),
   username: z.string().trim().min(3).max(50).regex(/^[a-zA-Z0-9._-]+$/),
   password: z.string().min(8).max(200),
-  role: z.enum(['admin', 'manager', 'staff']).default('staff'),
+  role: z.enum(roles).default('staff'),
 });
+
+const updateUserSchema = z.object({
+  name: z.string().trim().min(2).max(100).optional(),
+  username: z.string().trim().min(3).max(50).regex(/^[a-zA-Z0-9._-]+$/).optional(),
+  role: z.enum(roles).optional(),
+  isActive: z.boolean().optional(),
+}).refine((input) => Object.keys(input).length > 0, { message: 'Provide at least one account change.' });
+
+const resetPasswordSchema = z.object({
+  password: z.string().min(8).max(200),
+});
+
+function userResponse(row) {
+  return {
+    id: row.id,
+    name: row.name,
+    username: row.username,
+    role: row.role,
+    is_active: Number(row.is_active),
+    created_at: row.created_at,
+  };
+}
+
+async function ensureAnotherAdmin(connection, target) {
+  if (target.role !== 'admin' || !target.is_active) return;
+  const [rows] = await connection.execute(
+    "SELECT COUNT(*) AS total FROM users WHERE role = 'admin' AND is_active = TRUE",
+  );
+  if (Number(rows[0].total) <= 1) {
+    const error = new Error('The final active administrator cannot be demoted or deactivated.');
+    error.status = 400;
+    throw error;
+  }
+}
 
 router.get('/', allowRoles('admin', 'manager'), async (req, res) => {
   const [users] = await pool.execute(
-    'SELECT id, name, username, role, is_active, created_at FROM users ORDER BY name ASC',
+    'SELECT id, name, username, role, is_active, created_at FROM users ORDER BY is_active DESC, name ASC',
   );
-  res.json({ users });
+  res.json({ users: users.map(userResponse) });
 });
 
 router.post('/', allowRoles('admin'), async (req, res) => {
@@ -40,6 +75,81 @@ router.post('/', allowRoles('admin'), async (req, res) => {
     }
     throw error;
   }
+});
+
+router.patch('/:id', allowRoles('admin'), async (req, res) => {
+  const userId = z.coerce.number().int().positive().parse(req.params.id);
+  const input = updateUserSchema.parse(req.body);
+  const connection = await pool.getConnection();
+
+  try {
+    await connection.beginTransaction();
+    const [rows] = await connection.execute(
+      'SELECT id, name, username, role, is_active, created_at FROM users WHERE id = ? FOR UPDATE',
+      [userId],
+    );
+    const target = rows[0];
+    if (!target) {
+      const error = new Error('User not found.');
+      error.status = 404;
+      throw error;
+    }
+
+    const nextRole = input.role ?? target.role;
+    const nextActive = input.isActive ?? Boolean(target.is_active);
+    if (Number(userId) === Number(req.user.id) && !nextActive) {
+      const error = new Error('You cannot deactivate your own account.');
+      error.status = 400;
+      throw error;
+    }
+    if (target.role === 'admin' && target.is_active && (nextRole !== 'admin' || !nextActive)) {
+      await ensureAnotherAdmin(connection, target);
+    }
+
+    await connection.execute(
+      'UPDATE users SET name = ?, username = ?, role = ?, is_active = ? WHERE id = ?',
+      [input.name ?? target.name, input.username ?? target.username, nextRole, nextActive, userId],
+    );
+    if (!nextActive) {
+      await connection.execute(
+        "UPDATE tasks SET assigned_user_id = NULL WHERE assigned_user_id = ? AND status <> 'completed'",
+        [userId],
+      );
+    }
+    await logActivity(req.user.id, 'user.updated', {
+      userId,
+      role: nextRole,
+      isActive: nextActive,
+    }, connection);
+    await connection.commit();
+
+    const [updatedRows] = await pool.execute(
+      'SELECT id, name, username, role, is_active, created_at FROM users WHERE id = ?',
+      [userId],
+    );
+    return res.json({ user: userResponse(updatedRows[0]) });
+  } catch (error) {
+    await connection.rollback();
+    if (error.code === 'ER_DUP_ENTRY') {
+      return res.status(409).json({ message: 'That username is already in use.' });
+    }
+    throw error;
+  } finally {
+    connection.release();
+  }
+});
+
+router.patch('/:id/password', allowRoles('admin'), async (req, res) => {
+  const userId = z.coerce.number().int().positive().parse(req.params.id);
+  const { password } = resetPasswordSchema.parse(req.body);
+  const passwordHash = await bcrypt.hash(password, 12);
+  const [result] = await pool.execute(
+    'UPDATE users SET password_hash = ? WHERE id = ?',
+    [passwordHash, userId],
+  );
+  if (!result.affectedRows) return res.status(404).json({ message: 'User not found.' });
+  await logActivity(req.user.id, 'user.password_reset', { userId });
+  return res.json({ message: 'Password reset successfully.' });
 });
 
 export default router;

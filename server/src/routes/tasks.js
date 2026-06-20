@@ -15,8 +15,31 @@ const taskSchema = z.object({
   dueDate: z.string().datetime({ offset: true }).nullable().optional(),
 });
 
+const taskUpdateSchema = z.object({
+  title: z.string().trim().min(2).max(160).optional(),
+  description: z.string().trim().max(5000).optional(),
+  priority: z.enum(['low', 'medium', 'high', 'urgent']).optional(),
+  assignedUserId: z.coerce.number().int().positive().nullable().optional(),
+  dueDate: z.string().datetime({ offset: true }).nullable().optional(),
+}).refine((value) => Object.keys(value).length > 0, {
+  message: 'Provide at least one task change.',
+});
+
 const statusSchema = z.object({ status: z.enum(statuses) });
 const noteSchema = z.object({ note: z.string().trim().min(1).max(2000) });
+
+async function validateAssignee(assignedUserId) {
+  if (!assignedUserId) return;
+  const [rows] = await pool.execute(
+    "SELECT id FROM users WHERE id = ? AND role = 'staff' AND is_active = TRUE LIMIT 1",
+    [assignedUserId],
+  );
+  if (!rows[0]) {
+    const error = new Error('Tasks can only be assigned to an active staff account.');
+    error.status = 400;
+    throw error;
+  }
+}
 
 function taskQuery(whereClause = '') {
   return `
@@ -44,6 +67,7 @@ router.get('/', async (req, res) => {
 
 router.post('/', allowRoles('admin', 'manager'), async (req, res) => {
   const input = taskSchema.parse(req.body);
+  await validateAssignee(input.assignedUserId);
   const [result] = await pool.execute(
     `INSERT INTO tasks (title, description, priority, assigned_user_id, created_by, due_date)
      VALUES (?, ?, ?, ?, ?, ?)`,
@@ -52,6 +76,33 @@ router.post('/', allowRoles('admin', 'manager'), async (req, res) => {
   await logActivity(req.user.id, 'task.created', { taskId: result.insertId });
   const [tasks] = await pool.execute(taskQuery('WHERE t.id = ?'), [result.insertId]);
   res.status(201).json({ task: tasks[0] });
+});
+
+router.patch('/:id', allowRoles('admin', 'manager'), async (req, res) => {
+  const taskId = z.coerce.number().int().positive().parse(req.params.id);
+  const input = taskUpdateSchema.parse(req.body);
+  if (Object.hasOwn(input, 'assignedUserId')) await validateAssignee(input.assignedUserId);
+
+  const fields = [];
+  const values = [];
+  const mappings = {
+    title: ['title', (value) => value],
+    description: ['description', (value) => value || null],
+    priority: ['priority', (value) => value],
+    assignedUserId: ['assigned_user_id', (value) => value || null],
+    dueDate: ['due_date', (value) => value ? new Date(value) : null],
+  };
+  for (const [key, value] of Object.entries(input)) {
+    const [column, transform] = mappings[key];
+    fields.push(`${column} = ?`);
+    values.push(transform(value));
+  }
+  values.push(taskId);
+  const [result] = await pool.execute(`UPDATE tasks SET ${fields.join(', ')} WHERE id = ?`, values);
+  if (!result.affectedRows) return res.status(404).json({ message: 'Task not found.' });
+  await logActivity(req.user.id, 'task.updated', { taskId, fields: Object.keys(input) });
+  const [tasks] = await pool.execute(taskQuery('WHERE t.id = ?'), [taskId]);
+  return res.json({ task: tasks[0] });
 });
 
 router.patch('/:id/status', async (req, res) => {

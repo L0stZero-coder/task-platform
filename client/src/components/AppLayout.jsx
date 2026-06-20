@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { BarChart3, ClipboardList, LayoutDashboard, LogOut, Menu, Users, Warehouse, X } from 'lucide-react';
+import { BarChart3, ClipboardList, LayoutDashboard, LogOut, Menu, UserRoundCog, Users, Warehouse, X } from 'lucide-react';
 import { NavLink, Outlet } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext.jsx';
 
@@ -11,6 +11,7 @@ export default function AppLayout() {
     { to: '/dashboard', label: 'Dashboard', icon: LayoutDashboard },
     { to: '/reports', label: 'Reports', icon: BarChart3, roles: ['admin', 'manager'] },
     { to: '/team', label: 'Team', icon: Users, roles: ['admin', 'manager'] },
+    { to: '/account', label: 'My account', icon: UserRoundCog },
   ];
 
   return (
