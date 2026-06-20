@@ -1,6 +1,6 @@
 import { pool } from '../config/database.js';
 import { logActivity } from '../utils/activity.js';
-import { notifyAssignment } from '../utils/notifications.js';
+import { notifyAssignments } from '../utils/notifications.js';
 
 const recurrenceMs = { daily: 24 * 60 * 60 * 1000, weekly: 7 * 24 * 60 * 60 * 1000 };
 let running = false;
@@ -21,8 +21,8 @@ async function generateRecurringTasks(connection) {
     await connection.beginTransaction();
     try {
       const [rows] = await connection.execute(
-        `SELECT id, title, description, priority, assigned_user_id AS assignedUserId,
-          created_by AS createdBy, frequency, due_after_hours AS dueAfterHours,
+        `SELECT id, title, description, priority, created_by AS createdBy,
+          frequency, due_after_hours AS dueAfterHours,
           next_run_at AS nextRunAt, is_active AS isActive
          FROM recurring_task_schedules WHERE id = ? FOR UPDATE`,
         [item.id],
@@ -32,6 +32,11 @@ async function generateRecurringTasks(connection) {
         await connection.commit();
         continue;
       }
+      const [assigneeRows] = await connection.execute(
+        'SELECT user_id AS userId FROM recurring_task_assignees WHERE schedule_id = ?',
+        [schedule.id],
+      );
+      const assignedUserIds = assigneeRows.map((row) => Number(row.userId));
 
       let occurrence = new Date(schedule.nextRunAt);
       let lastRun = null;
@@ -43,13 +48,21 @@ async function generateRecurringTasks(connection) {
           `INSERT IGNORE INTO tasks
             (title, description, priority, assigned_user_id, created_by, due_date, recurring_schedule_id, scheduled_for)
            VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-          [schedule.title, schedule.description, schedule.priority, schedule.assignedUserId, schedule.createdBy, dueDate, schedule.id, occurrence],
+          [schedule.title, schedule.description, schedule.priority, assignedUserIds[0] || null, schedule.createdBy, dueDate, schedule.id, occurrence],
         );
         if (result.insertId) {
-          await notifyAssignment({
+          if (assignedUserIds.length) {
+            const placeholders = assignedUserIds.map(() => '(?, ?, ?)').join(', ');
+            const assigneeValues = assignedUserIds.flatMap((userId) => [result.insertId, userId, schedule.createdBy]);
+            await connection.execute(
+              `INSERT INTO task_assignees (task_id, user_id, assigned_by) VALUES ${placeholders}`,
+              assigneeValues,
+            );
+          }
+          await notifyAssignments({
             id: result.insertId,
             title: schedule.title,
-            assignedUserId: schedule.assignedUserId,
+            assignedUserIds,
             scheduleId: schedule.id,
           }, connection, true);
           await logActivity(schedule.createdBy, 'recurring_task.generated', {
@@ -82,20 +95,20 @@ async function generateRecurringTasks(connection) {
 async function generateDeadlineNotifications(connection) {
   const [dueSoon] = await connection.execute(
     `INSERT INTO notifications (user_id, type, title, message, task_id, dedupe_key)
-     SELECT assigned_user_id, 'task_due_soon', 'Task due soon', title, id,
-       CONCAT('task:', id, ':user:', assigned_user_id, ':due-soon:', DATE_FORMAT(due_date, '%Y%m%d%H%i'))
-     FROM tasks
-     WHERE assigned_user_id IS NOT NULL AND archived_at IS NULL AND status <> 'completed'
-       AND due_date > NOW() AND due_date <= DATE_ADD(NOW(), INTERVAL 24 HOUR)
+     SELECT ta.user_id, 'task_due_soon', 'Task due soon', t.title, t.id,
+       CONCAT('task:', t.id, ':user:', ta.user_id, ':due-soon:', DATE_FORMAT(t.due_date, '%Y%m%d%H%i'))
+     FROM tasks t JOIN task_assignees ta ON ta.task_id = t.id
+     WHERE t.archived_at IS NULL AND t.status <> 'completed'
+       AND t.due_date > NOW() AND t.due_date <= DATE_ADD(NOW(), INTERVAL 24 HOUR)
      ON DUPLICATE KEY UPDATE dedupe_key = VALUES(dedupe_key)`,
   );
   const [overdue] = await connection.execute(
     `INSERT INTO notifications (user_id, type, title, message, task_id, dedupe_key)
-     SELECT assigned_user_id, 'task_overdue', 'Task overdue', title, id,
-       CONCAT('task:', id, ':user:', assigned_user_id, ':overdue:', DATE_FORMAT(due_date, '%Y%m%d%H%i'))
-     FROM tasks
-     WHERE assigned_user_id IS NOT NULL AND archived_at IS NULL AND status <> 'completed'
-       AND due_date < NOW()
+     SELECT ta.user_id, 'task_overdue', 'Task overdue', t.title, t.id,
+       CONCAT('task:', t.id, ':user:', ta.user_id, ':overdue:', DATE_FORMAT(t.due_date, '%Y%m%d%H%i'))
+     FROM tasks t JOIN task_assignees ta ON ta.task_id = t.id
+     WHERE t.archived_at IS NULL AND t.status <> 'completed'
+       AND t.due_date < NOW()
      ON DUPLICATE KEY UPDATE dedupe_key = VALUES(dedupe_key)`,
   );
   return { dueSoon: dueSoon.affectedRows, overdue: overdue.affectedRows };

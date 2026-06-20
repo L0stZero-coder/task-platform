@@ -58,7 +58,10 @@ function buildFilters(type, rawQuery) {
 
   if (type === 'overdue') clauses.push("t.due_date < NOW()", "t.status <> 'completed'");
   if (input.includeArchived === 'false') clauses.push('t.archived_at IS NULL');
-  if (input.assignedUserId) { clauses.push('t.assigned_user_id = ?'); values.push(input.assignedUserId); }
+  if (input.assignedUserId) {
+    clauses.push('EXISTS (SELECT 1 FROM task_assignees report_ta WHERE report_ta.task_id = t.id AND report_ta.user_id = ?)');
+    values.push(input.assignedUserId);
+  }
   if (input.status) { clauses.push('t.status = ?'); values.push(input.status); }
   if (input.priority) { clauses.push('t.priority = ?'); values.push(input.priority); }
 
@@ -126,14 +129,15 @@ async function getReport(type, rawQuery) {
   );
   const [taskRows] = await pool.execute(
     `SELECT t.id, t.title, t.description, t.priority, t.status,
-      t.assigned_user_id AS assignedUserId, assignee.name AS assigneeName,
+      COALESCE((SELECT GROUP_CONCAT(assigned.name ORDER BY assigned.name SEPARATOR ', ')
+        FROM task_assignees ta JOIN users assigned ON assigned.id = ta.user_id
+        WHERE ta.task_id = t.id), 'Unassigned') AS assigneeName,
       creator.name AS creatorName, t.created_at AS createdAt, t.due_date AS dueDate,
       t.completed_at AS completedAt, t.archived_at AS archivedAt,
       ROUND(CASE WHEN t.completed_at IS NOT NULL
         THEN TIMESTAMPDIFF(MINUTE, t.created_at, t.completed_at) / 60 END, 1) AS completionHours,
       (t.status <> 'completed' AND t.due_date < NOW()) AS isOverdue
      FROM tasks t
-     LEFT JOIN users assignee ON assignee.id = t.assigned_user_id
      JOIN users creator ON creator.id = t.created_by
      WHERE ${where}
      ORDER BY t.due_date IS NULL, t.due_date ASC, FIELD(t.priority, 'urgent', 'high', 'medium', 'low')`,
@@ -148,7 +152,8 @@ async function getReport(type, rawQuery) {
       ROUND(AVG(CASE WHEN filtered.completed_at IS NOT NULL
         THEN TIMESTAMPDIFF(MINUTE, filtered.created_at, filtered.completed_at) / 60 END), 1) AS avgCompletionHours
      FROM users u
-     LEFT JOIN (SELECT t.* FROM tasks t WHERE ${where}) filtered ON filtered.assigned_user_id = u.id
+     LEFT JOIN task_assignees ta ON ta.user_id = u.id
+     LEFT JOIN (SELECT t.* FROM tasks t WHERE ${where}) filtered ON filtered.id = ta.task_id
      WHERE u.role = 'staff'
      GROUP BY u.id, u.name, u.is_active
      ORDER BY completedTasks DESC, overdueTasks ASC, u.name ASC`,
@@ -188,7 +193,7 @@ function csvDate(value) {
 
 function reportCsv(report) {
   const headers = [
-    'Task ID', 'Title', 'Description', 'Priority', 'Status', 'Assignee', 'Created By',
+    'Task ID', 'Title', 'Description', 'Priority', 'Status', 'Assignees', 'Created By',
     'Created At', 'Due Date', 'Completed At', 'Completion Hours', 'Overdue', 'Archived', 'Archived At',
   ];
   const rows = report.tasks.map((task) => [

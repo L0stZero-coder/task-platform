@@ -62,6 +62,18 @@ CREATE TABLE IF NOT EXISTS recurring_task_schedules (
   CONSTRAINT fk_recurring_creator FOREIGN KEY (created_by) REFERENCES users(id) ON DELETE RESTRICT
 );
 
+CREATE TABLE IF NOT EXISTS recurring_task_assignees (
+  schedule_id BIGINT UNSIGNED NOT NULL,
+  user_id BIGINT UNSIGNED NOT NULL,
+  assigned_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  assigned_by BIGINT UNSIGNED NOT NULL,
+  PRIMARY KEY (schedule_id, user_id),
+  KEY idx_recurring_assignees_user (user_id),
+  CONSTRAINT fk_recurring_assignees_schedule FOREIGN KEY (schedule_id) REFERENCES recurring_task_schedules(id) ON DELETE CASCADE,
+  CONSTRAINT fk_recurring_assignees_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+  CONSTRAINT fk_recurring_assignees_actor FOREIGN KEY (assigned_by) REFERENCES users(id) ON DELETE RESTRICT
+);
+
 ALTER TABLE tasks
   ADD COLUMN recurring_schedule_id BIGINT UNSIGNED NULL AFTER archived_by,
   ADD COLUMN scheduled_for DATETIME NULL AFTER recurring_schedule_id,
@@ -69,6 +81,18 @@ ALTER TABLE tasks
   ADD KEY idx_tasks_recurring_schedule (recurring_schedule_id),
   ADD CONSTRAINT fk_tasks_recurring_schedule
     FOREIGN KEY (recurring_schedule_id) REFERENCES recurring_task_schedules(id) ON DELETE SET NULL;
+
+CREATE TABLE IF NOT EXISTS task_assignees (
+  task_id BIGINT UNSIGNED NOT NULL,
+  user_id BIGINT UNSIGNED NOT NULL,
+  assigned_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  assigned_by BIGINT UNSIGNED NOT NULL,
+  PRIMARY KEY (task_id, user_id),
+  KEY idx_task_assignees_user (user_id),
+  CONSTRAINT fk_task_assignees_task FOREIGN KEY (task_id) REFERENCES tasks(id) ON DELETE CASCADE,
+  CONSTRAINT fk_task_assignees_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+  CONSTRAINT fk_task_assignees_actor FOREIGN KEY (assigned_by) REFERENCES users(id) ON DELETE RESTRICT
+);
 
 CREATE TABLE IF NOT EXISTS task_notes (
   id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,

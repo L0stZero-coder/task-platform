@@ -1,6 +1,7 @@
 import { AlertTriangle, Repeat2, X } from 'lucide-react';
 import { useState } from 'react';
 import { api } from '../api.js';
+import AssigneePicker from './AssigneePicker.jsx';
 
 function localInput(value) {
   if (value) {
@@ -20,7 +21,7 @@ export default function RecurringTaskModal({ users, schedule, onClose, onSaved }
     title: schedule?.title || '',
     description: schedule?.description || '',
     priority: schedule?.priority || 'medium',
-    assignedUserId: schedule?.assignedUserId || '',
+    assignedUserIds: schedule?.assignedUserIds || [],
     frequency: schedule?.frequency || 'daily',
     dueAfterHours: schedule?.dueAfterHours || 8,
     nextRunAt: localInput(schedule?.nextRunAt),
@@ -38,7 +39,7 @@ export default function RecurringTaskModal({ users, schedule, onClose, onSaved }
         method: schedule ? 'PATCH' : 'POST',
         body: JSON.stringify({
           ...form,
-          assignedUserId: form.assignedUserId ? Number(form.assignedUserId) : null,
+          assignedUserIds: form.assignedUserIds.map(Number),
           dueAfterHours: Number(form.dueAfterHours),
           nextRunAt: new Date(form.nextRunAt).toISOString(),
         }),
@@ -59,10 +60,10 @@ export default function RecurringTaskModal({ users, schedule, onClose, onSaved }
         <label>Description<textarea rows="3" value={form.description} onChange={(event) => setForm({ ...form, description: event.target.value })} /></label>
         <div className="form-grid">
           <label>Priority<select value={form.priority} onChange={(event) => setForm({ ...form, priority: event.target.value })}><option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option><option value="urgent">Urgent</option></select></label>
-          <label>Assign to<select value={form.assignedUserId} onChange={(event) => setForm({ ...form, assignedUserId: event.target.value })}><option value="">Unassigned</option>{staff.map((person) => <option key={person.id} value={person.id}>{person.name}</option>)}</select></label>
           <label>Repeat<select value={form.frequency} onChange={(event) => setForm({ ...form, frequency: event.target.value })}><option value="daily">Every day</option><option value="weekly">Every week</option></select></label>
           <label>Due after<input type="number" min="1" max="720" value={form.dueAfterHours} onChange={(event) => setForm({ ...form, dueAfterHours: event.target.value })} required /><small className="field-help">Hours after each task is created.</small></label>
         </div>
+        <AssigneePicker users={staff} value={form.assignedUserIds} onChange={(assignedUserIds) => setForm({ ...form, assignedUserIds })} />
         <label>Next task creation<input type="datetime-local" value={form.nextRunAt} onChange={(event) => setForm({ ...form, nextRunAt: event.target.value })} required /><small className="field-help">Weekly schedules repeat on this weekday and time.</small></label>
         {error && <div className="form-error"><AlertTriangle size={16} />{error}</div>}
         <div className="modal-actions"><button type="button" className="secondary-button" onClick={onClose}>Cancel</button><button className="primary-button" disabled={saving}>{saving ? 'Saving…' : schedule ? 'Save schedule' : 'Create schedule'}<Repeat2 size={17} /></button></div>

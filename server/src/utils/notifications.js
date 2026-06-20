@@ -20,14 +20,18 @@ export async function createNotification({
   return result.affectedRows === 1;
 }
 
-export async function notifyAssignment(task, connection = pool, recurring = false) {
-  if (!task.assignedUserId) return false;
-  return createNotification({
-    userId: task.assignedUserId,
-    type: recurring ? 'recurring_task_created' : 'task_assigned',
-    title: recurring ? 'Recurring task ready' : 'New task assigned',
-    message: task.title,
-    taskId: task.id,
-    scheduleId: task.scheduleId || null,
-  }, connection);
+export async function notifyAssignments(task, connection = pool, recurring = false) {
+  const userIds = [...new Set(task.assignedUserIds || (task.assignedUserId ? [task.assignedUserId] : []))];
+  let created = 0;
+  for (const userId of userIds) {
+    if (await createNotification({
+      userId,
+      type: recurring ? 'recurring_task_created' : 'task_assigned',
+      title: recurring ? 'Recurring task ready' : 'New task assigned',
+      message: task.title,
+      taskId: task.id,
+      scheduleId: task.scheduleId || null,
+    }, connection)) created += 1;
+  }
+  return created;
 }

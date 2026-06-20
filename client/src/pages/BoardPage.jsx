@@ -50,7 +50,7 @@ export default function BoardPage() {
     return tasks.filter((task) => {
       if (query && !`${task.title} ${task.description || ''} ${task.assigneeName || ''}`.toLowerCase().includes(query)) return false;
       if (filters.priority && task.priority !== filters.priority) return false;
-      if (filters.assignedUserId && Number(task.assignedUserId) !== Number(filters.assignedUserId)) return false;
+      if (filters.assignedUserId && !task.assignedUserIds?.includes(Number(filters.assignedUserId))) return false;
       if (filters.status && task.status !== filters.status) return false;
       if (filters.overdue && (!task.dueDate || new Date(task.dueDate) >= new Date() || task.status === 'completed')) return false;
       return true;

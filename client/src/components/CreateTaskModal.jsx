@@ -1,9 +1,10 @@
 import { AlertTriangle, Plus, X } from 'lucide-react';
 import { useState } from 'react';
 import { api } from '../api.js';
+import AssigneePicker from './AssigneePicker.jsx';
 
 export default function CreateTaskModal({ users, onClose, onCreated }) {
-  const [form, setForm] = useState({ title: '', description: '', priority: 'medium', assignedUserId: '', dueDate: '' });
+  const [form, setForm] = useState({ title: '', description: '', priority: 'medium', assignedUserIds: [], dueDate: '' });
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
   const staff = users.filter((person) => person.is_active && person.role === 'staff');
@@ -17,7 +18,7 @@ export default function CreateTaskModal({ users, onClose, onCreated }) {
         method: 'POST',
         body: JSON.stringify({
           ...form,
-          assignedUserId: form.assignedUserId ? Number(form.assignedUserId) : null,
+          assignedUserIds: form.assignedUserIds.map(Number),
           dueDate: form.dueDate ? new Date(form.dueDate).toISOString() : null,
         }),
       });
@@ -37,9 +38,9 @@ export default function CreateTaskModal({ users, onClose, onCreated }) {
         <label>Description<textarea rows="4" value={form.description} onChange={(event) => setForm({ ...form, description: event.target.value })} /></label>
         <div className="form-grid">
           <label>Priority<select value={form.priority} onChange={(event) => setForm({ ...form, priority: event.target.value })}><option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option><option value="urgent">Urgent</option></select></label>
-          <label>Assign to<select value={form.assignedUserId} onChange={(event) => setForm({ ...form, assignedUserId: event.target.value })}><option value="">Unassigned</option>{staff.map((person) => <option key={person.id} value={person.id}>{person.name}</option>)}</select>{!staff.length && <small className="field-help">Create an active Staff account before assigning work.</small>}</label>
+          <label>Due date<input type="datetime-local" value={form.dueDate} onChange={(event) => setForm({ ...form, dueDate: event.target.value })} /></label>
         </div>
-        <label>Due date<input type="datetime-local" value={form.dueDate} onChange={(event) => setForm({ ...form, dueDate: event.target.value })} /></label>
+        <AssigneePicker users={staff} value={form.assignedUserIds} onChange={(assignedUserIds) => setForm({ ...form, assignedUserIds })} />
         {error && <div className="form-error"><AlertTriangle size={16} />{error}</div>}
         <div className="modal-actions"><button type="button" className="secondary-button" onClick={onClose}>Cancel</button><button className="primary-button" disabled={saving}>{saving ? 'Creating…' : 'Create task'}<Plus size={17} /></button></div>
       </form>

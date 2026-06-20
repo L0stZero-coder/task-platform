@@ -27,7 +27,7 @@ The WYE frontend runs at `http://localhost:5174` and the API at `http://localhos
 
 Allow TCP ports `5174` and `4000` through Windows Firewall for `LocalSubnet` only. Keep MySQL bound to localhost, do not configure router port forwarding, and use test accounts because local development traffic uses HTTP rather than encrypted HTTPS.
 
-For an existing database, apply new files in `database/migrations` in numeric order. Migration `002_recurring_tasks_notifications.sql` adds recurring schedules, generated-task links, and in-app notifications.
+For an existing database, apply new files in `database/migrations` in numeric order. Migration `002_recurring_tasks_notifications.sql` adds recurring schedules, generated-task links, and in-app notifications. Migration `003_multi_assignee_tasks.sql` preserves existing assignments and enables task teams.
 
 ## Useful commands
 
@@ -45,7 +45,7 @@ npm start
 - **Manager:** task creation, assignment, recurring schedules, progress monitoring and reports.
 - **Staff:** view assigned tasks, move tasks through the workflow, add notes, and receive notifications.
 
-Daily and weekly schedules generate normal tasks automatically. Notification alerts cover assignments, due-soon and overdue work, notes, recurring-task creation, and completion updates.
+Tasks and recurring schedules can be assigned to multiple staff members. Every assigned member can access and update the shared task, while reports count the task once and include it in each member's workload. Daily and weekly schedules generate normal tasks automatically. Notification alerts cover assignments, due-soon and overdue work, notes, recurring-task creation, and completion updates.
 
 CSV is an export format only. MySQL is the system of record.
 

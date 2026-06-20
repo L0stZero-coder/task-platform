@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { pool } from '../config/database.js';
 import { allowRoles } from '../middleware/auth.js';
 import { logActivity } from '../utils/activity.js';
-import { createNotification, notifyAssignment } from '../utils/notifications.js';
+import { createNotification, notifyAssignments } from '../utils/notifications.js';
 
 const router = Router();
 const statuses = ['todo', 'in_progress', 'waiting', 'completed'];
@@ -13,7 +13,7 @@ const taskSchema = z.object({
   title: z.string().trim().min(2).max(160),
   description: z.string().trim().max(5000).optional().default(''),
   priority: z.enum(priorities).default('medium'),
-  assignedUserId: z.coerce.number().int().positive().nullable().optional(),
+  assignedUserIds: z.array(z.coerce.number().int().positive()).max(50).default([]),
   dueDate: z.string().datetime({ offset: true }).nullable().optional(),
 });
 
@@ -21,7 +21,7 @@ const taskUpdateSchema = z.object({
   title: z.string().trim().min(2).max(160).optional(),
   description: z.string().trim().max(5000).optional(),
   priority: z.enum(priorities).optional(),
-  assignedUserId: z.coerce.number().int().positive().nullable().optional(),
+  assignedUserIds: z.array(z.coerce.number().int().positive()).max(50).optional(),
   dueDate: z.string().datetime({ offset: true }).nullable().optional(),
 }).refine((value) => Object.keys(value).length > 0, {
   message: 'Provide at least one task change.',
@@ -39,31 +39,68 @@ const statusSchema = z.object({ status: z.enum(statuses) });
 const noteSchema = z.object({ note: z.string().trim().min(1).max(2000) });
 const archiveSchema = z.object({ archived: z.boolean() });
 
-async function validateAssignee(assignedUserId) {
-  if (!assignedUserId) return;
+async function validateAssignees(assignedUserIds) {
+  const uniqueIds = [...new Set(assignedUserIds || [])];
+  if (!uniqueIds.length) return uniqueIds;
+  const placeholders = uniqueIds.map(() => '?').join(', ');
   const [rows] = await pool.execute(
-    "SELECT id FROM users WHERE id = ? AND role = 'staff' AND is_active = TRUE LIMIT 1",
-    [assignedUserId],
+    `SELECT id FROM users WHERE id IN (${placeholders}) AND role = 'staff' AND is_active = TRUE`,
+    uniqueIds,
   );
-  if (!rows[0]) {
-    const error = new Error('Tasks can only be assigned to an active staff account.');
+  if (rows.length !== uniqueIds.length) {
+    const error = new Error('Tasks can only be assigned to active staff accounts.');
     error.status = 400;
     throw error;
   }
+  return uniqueIds;
+}
+
+async function setTaskAssignees(connection, taskId, userIds, assignedBy) {
+  await connection.execute('DELETE FROM task_assignees WHERE task_id = ?', [taskId]);
+  if (userIds.length) {
+    const placeholders = userIds.map(() => '(?, ?, ?)').join(', ');
+    const values = userIds.flatMap((userId) => [taskId, userId, assignedBy]);
+    await connection.execute(
+      `INSERT INTO task_assignees (task_id, user_id, assigned_by) VALUES ${placeholders}`,
+      values,
+    );
+  }
+  await connection.execute('UPDATE tasks SET assigned_user_id = ? WHERE id = ?', [userIds[0] || null, taskId]);
+}
+
+function normalizeTask(task) {
+  let assignees = task.assignees || [];
+  if (typeof assignees === 'string') assignees = JSON.parse(assignees);
+  assignees = assignees.map((assignee) => ({
+    id: Number(assignee.id),
+    name: assignee.name,
+    isActive: Boolean(assignee.isActive),
+  }));
+  return {
+    ...task,
+    assignees,
+    assignedUserIds: assignees.map((assignee) => assignee.id),
+    assignedUserId: assignees[0]?.id || null,
+    assigneeName: assignees.map((assignee) => assignee.name).join(', ') || null,
+  };
 }
 
 function taskQuery(whereClause = '') {
   return `
     SELECT t.id, t.title, t.description, t.priority, t.status,
-      t.assigned_user_id AS assignedUserId, t.created_by AS createdBy,
+      t.created_by AS createdBy,
       t.due_date AS dueDate, t.completed_at AS completedAt,
       t.archived_at AS archivedAt, t.archived_by AS archivedBy,
       t.recurring_schedule_id AS recurringScheduleId, t.scheduled_for AS scheduledFor,
       t.created_at AS createdAt, t.updated_at AS updatedAt,
-      u.name AS assigneeName, creator.name AS creatorName,
+      COALESCE((SELECT JSON_ARRAYAGG(JSON_OBJECT(
+        'id', assigned.id, 'name', assigned.name, 'isActive', assigned.is_active
+      )) FROM task_assignees ta
+        JOIN users assigned ON assigned.id = ta.user_id
+        WHERE ta.task_id = t.id), JSON_ARRAY()) AS assignees,
+      creator.name AS creatorName,
       archiver.name AS archiverName
     FROM tasks t
-    LEFT JOIN users u ON u.id = t.assigned_user_id
     JOIN users creator ON creator.id = t.created_by
     LEFT JOIN users archiver ON archiver.id = t.archived_by
     ${whereClause}
@@ -77,7 +114,8 @@ function assertTaskAccess(task, user) {
     error.status = 404;
     throw error;
   }
-  if (user.role === 'staff' && (Number(task.assignedUserId) !== Number(user.id) || task.archivedAt)) {
+  const assigned = task.isAssigned ?? task.assignedUserIds?.includes(Number(user.id));
+  if (user.role === 'staff' && (!assigned || task.archivedAt)) {
     const error = new Error('You can only access active tasks assigned to you.');
     error.status = 403;
     throw error;
@@ -90,7 +128,7 @@ router.get('/', async (req, res) => {
   const values = [];
 
   if (req.user.role === 'staff') {
-    clauses.push('t.assigned_user_id = ?', 't.archived_at IS NULL');
+    clauses.push('EXISTS (SELECT 1 FROM task_assignees access_ta WHERE access_ta.task_id = t.id AND access_ta.user_id = ?)', 't.archived_at IS NULL');
     values.push(req.user.id);
   } else if (filters.archived === 'only') {
     clauses.push('t.archived_at IS NOT NULL');
@@ -100,19 +138,19 @@ router.get('/', async (req, res) => {
   if (filters.status) { clauses.push('t.status = ?'); values.push(filters.status); }
   if (filters.priority) { clauses.push('t.priority = ?'); values.push(filters.priority); }
   if (filters.assignedUserId && req.user.role !== 'staff') {
-    clauses.push('t.assigned_user_id = ?'); values.push(filters.assignedUserId);
+    clauses.push('EXISTS (SELECT 1 FROM task_assignees filter_ta WHERE filter_ta.task_id = t.id AND filter_ta.user_id = ?)'); values.push(filters.assignedUserId);
   }
   if (filters.overdue === 'true') clauses.push("t.due_date < NOW() AND t.status <> 'completed'");
 
   const where = clauses.length ? `WHERE ${clauses.join(' AND ')}` : '';
   const [tasks] = await pool.execute(taskQuery(where), values);
-  res.json({ tasks });
+  res.json({ tasks: tasks.map(normalizeTask) });
 });
 
 router.get('/:id', async (req, res) => {
   const taskId = z.coerce.number().int().positive().parse(req.params.id);
   const [tasks] = await pool.execute(taskQuery('WHERE t.id = ?'), [taskId]);
-  const task = tasks[0];
+  const task = tasks[0] ? normalizeTask(tasks[0]) : null;
   assertTaskAccess(task, req.user);
 
   const [notes] = await pool.execute(
@@ -142,7 +180,7 @@ router.get('/:id', async (req, res) => {
 
 router.post('/', allowRoles('admin', 'manager'), async (req, res) => {
   const input = taskSchema.parse(req.body);
-  await validateAssignee(input.assignedUserId);
+  const assignedUserIds = await validateAssignees(input.assignedUserIds);
   const connection = await pool.getConnection();
   let taskId;
   try {
@@ -150,10 +188,11 @@ router.post('/', allowRoles('admin', 'manager'), async (req, res) => {
     const [result] = await connection.execute(
       `INSERT INTO tasks (title, description, priority, assigned_user_id, created_by, due_date)
        VALUES (?, ?, ?, ?, ?, ?)`,
-      [input.title, input.description || null, input.priority, input.assignedUserId || null, req.user.id, input.dueDate ? new Date(input.dueDate) : null],
+      [input.title, input.description || null, input.priority, assignedUserIds[0] || null, req.user.id, input.dueDate ? new Date(input.dueDate) : null],
     );
     taskId = result.insertId;
-    await notifyAssignment({ id: taskId, title: input.title, assignedUserId: input.assignedUserId }, connection);
+    await setTaskAssignees(connection, taskId, assignedUserIds, req.user.id);
+    await notifyAssignments({ id: taskId, title: input.title, assignedUserIds }, connection);
     await logActivity(req.user.id, 'task.created', { taskId }, connection);
     await connection.commit();
   } catch (error) {
@@ -163,18 +202,20 @@ router.post('/', allowRoles('admin', 'manager'), async (req, res) => {
     connection.release();
   }
   const [tasks] = await pool.execute(taskQuery('WHERE t.id = ?'), [taskId]);
-  return res.status(201).json({ task: tasks[0] });
+  return res.status(201).json({ task: normalizeTask(tasks[0]) });
 });
 
 router.patch('/:id', allowRoles('admin', 'manager'), async (req, res) => {
   const taskId = z.coerce.number().int().positive().parse(req.params.id);
   const input = taskUpdateSchema.parse(req.body);
-  if (Object.hasOwn(input, 'assignedUserId')) await validateAssignee(input.assignedUserId);
+  const assignedUserIds = Object.hasOwn(input, 'assignedUserIds')
+    ? await validateAssignees(input.assignedUserIds)
+    : null;
   const connection = await pool.getConnection();
   try {
     await connection.beginTransaction();
     const [existingRows] = await connection.execute(
-      'SELECT id, title, assigned_user_id AS assignedUserId, archived_at AS archivedAt FROM tasks WHERE id = ? FOR UPDATE',
+      'SELECT id, title, archived_at AS archivedAt FROM tasks WHERE id = ? FOR UPDATE',
       [taskId],
     );
     const existing = existingRows[0];
@@ -188,6 +229,11 @@ router.patch('/:id', allowRoles('admin', 'manager'), async (req, res) => {
       error.status = 400;
       throw error;
     }
+    const [existingAssigneeRows] = await connection.execute(
+      'SELECT user_id AS userId FROM task_assignees WHERE task_id = ?',
+      [taskId],
+    );
+    const existingAssigneeIds = existingAssigneeRows.map((row) => Number(row.userId));
 
     const fields = [];
     const values = [];
@@ -195,20 +241,24 @@ router.patch('/:id', allowRoles('admin', 'manager'), async (req, res) => {
       title: ['title', (value) => value],
       description: ['description', (value) => value || null],
       priority: ['priority', (value) => value],
-      assignedUserId: ['assigned_user_id', (value) => value || null],
       dueDate: ['due_date', (value) => value ? new Date(value) : null],
     };
     for (const [key, value] of Object.entries(input)) {
+      if (key === 'assignedUserIds') continue;
       const [column, transform] = mappings[key];
       fields.push(`${column} = ?`);
       values.push(transform(value));
     }
-    values.push(taskId);
-    await connection.execute(`UPDATE tasks SET ${fields.join(', ')} WHERE id = ?`, values);
-    if (Object.hasOwn(input, 'assignedUserId') && Number(input.assignedUserId) !== Number(existing.assignedUserId)) {
-      await notifyAssignment({ id: taskId, title: input.title || existing.title, assignedUserId: input.assignedUserId }, connection);
+    if (fields.length) {
+      values.push(taskId);
+      await connection.execute(`UPDATE tasks SET ${fields.join(', ')} WHERE id = ?`, values);
     }
-    if (Object.hasOwn(input, 'dueDate') || Object.hasOwn(input, 'assignedUserId')) {
+    if (assignedUserIds) {
+      await setTaskAssignees(connection, taskId, assignedUserIds, req.user.id);
+      const addedUserIds = assignedUserIds.filter((userId) => !existingAssigneeIds.includes(userId));
+      await notifyAssignments({ id: taskId, title: input.title || existing.title, assignedUserIds: addedUserIds }, connection);
+    }
+    if (Object.hasOwn(input, 'dueDate') || assignedUserIds) {
       await connection.execute(
         `UPDATE notifications SET read_at = COALESCE(read_at, NOW())
          WHERE task_id = ? AND type IN ('task_due_soon', 'task_overdue')`,
@@ -224,7 +274,7 @@ router.patch('/:id', allowRoles('admin', 'manager'), async (req, res) => {
     connection.release();
   }
   const [tasks] = await pool.execute(taskQuery('WHERE t.id = ?'), [taskId]);
-  return res.json({ task: tasks[0] });
+  return res.json({ task: normalizeTask(tasks[0]) });
 });
 
 router.patch('/:id/status', async (req, res) => {
@@ -235,9 +285,10 @@ router.patch('/:id/status', async (req, res) => {
   try {
     await connection.beginTransaction();
     const [rows] = await connection.execute(
-      `SELECT id, title, status, assigned_user_id AS assignedUserId,
-        created_by AS createdBy, archived_at AS archivedAt FROM tasks WHERE id = ? FOR UPDATE`,
-      [taskId],
+      `SELECT t.id, t.title, t.status, t.created_by AS createdBy, t.archived_at AS archivedAt,
+        EXISTS (SELECT 1 FROM task_assignees ta WHERE ta.task_id = t.id AND ta.user_id = ?) AS isAssigned
+       FROM tasks t WHERE t.id = ? FOR UPDATE`,
+      [req.user.id, taskId],
     );
     const task = rows[0];
     assertTaskAccess(task, req.user);
@@ -274,7 +325,7 @@ router.patch('/:id/status', async (req, res) => {
     await logActivity(req.user.id, 'task.status_changed', { taskId, from: task.status, to: status }, connection);
     await connection.commit();
     const [tasks] = await pool.execute(taskQuery('WHERE t.id = ?'), [taskId]);
-    return res.json({ task: tasks[0] });
+    return res.json({ task: normalizeTask(tasks[0]) });
   } catch (error) {
     await connection.rollback();
     throw error;
@@ -293,7 +344,7 @@ router.patch('/:id/archive', allowRoles('admin'), async (req, res) => {
   if (!result.affectedRows) return res.status(404).json({ message: 'Task not found.' });
   await logActivity(req.user.id, archived ? 'task.archived' : 'task.restored', { taskId });
   const [tasks] = await pool.execute(taskQuery('WHERE t.id = ?'), [taskId]);
-  return res.json({ task: tasks[0] });
+  return res.json({ task: normalizeTask(tasks[0]) });
 });
 
 router.post('/:id/notes', async (req, res) => {
@@ -304,9 +355,10 @@ router.post('/:id/notes', async (req, res) => {
   try {
     await connection.beginTransaction();
     const [rows] = await connection.execute(
-      `SELECT title, assigned_user_id AS assignedUserId, created_by AS createdBy,
-        archived_at AS archivedAt FROM tasks WHERE id = ? FOR UPDATE`,
-      [taskId],
+      `SELECT t.title, t.created_by AS createdBy, t.archived_at AS archivedAt,
+        EXISTS (SELECT 1 FROM task_assignees access_ta WHERE access_ta.task_id = t.id AND access_ta.user_id = ?) AS isAssigned
+       FROM tasks t WHERE t.id = ? FOR UPDATE`,
+      [req.user.id, taskId],
     );
     const task = rows[0];
     assertTaskAccess(task, req.user);
@@ -315,6 +367,10 @@ router.post('/:id/notes', async (req, res) => {
       error.status = 400;
       throw error;
     }
+    const [assigneeRows] = await connection.execute(
+      'SELECT user_id AS userId FROM task_assignees WHERE task_id = ?',
+      [taskId],
+    );
 
     const [result] = await connection.execute(
       'INSERT INTO task_notes (task_id, user_id, note) VALUES (?, ?, ?)',
@@ -322,8 +378,9 @@ router.post('/:id/notes', async (req, res) => {
     );
     noteId = result.insertId;
     await logActivity(req.user.id, 'task.note_added', { taskId, noteId }, connection);
-    const recipientId = Number(req.user.id) === Number(task.assignedUserId) ? task.createdBy : task.assignedUserId;
-    if (recipientId && Number(recipientId) !== Number(req.user.id)) {
+    const recipientIds = [...new Set([task.createdBy, ...assigneeRows.map((row) => row.userId)])]
+      .filter((userId) => userId && Number(userId) !== Number(req.user.id));
+    for (const recipientId of recipientIds) {
       await createNotification({
         userId: recipientId,
         type: 'task_note_added',

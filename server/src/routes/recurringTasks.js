@@ -14,7 +14,7 @@ const scheduleSchema = z.object({
   title: z.string().trim().min(2).max(160),
   description: z.string().trim().max(5000).optional().default(''),
   priority: z.enum(priorities).default('medium'),
-  assignedUserId: z.coerce.number().int().positive().nullable().optional(),
+  assignedUserIds: z.array(z.coerce.number().int().positive()).max(50).default([]),
   frequency: z.enum(['daily', 'weekly']),
   dueAfterHours: z.coerce.number().int().min(1).max(720).default(8),
   nextRunAt: z.string().datetime({ offset: true }),
@@ -24,7 +24,7 @@ const scheduleUpdateSchema = z.object({
   title: z.string().trim().min(2).max(160).optional(),
   description: z.string().trim().max(5000).optional(),
   priority: z.enum(priorities).optional(),
-  assignedUserId: z.coerce.number().int().positive().nullable().optional(),
+  assignedUserIds: z.array(z.coerce.number().int().positive()).max(50).optional(),
   frequency: z.enum(['daily', 'weekly']).optional(),
   dueAfterHours: z.coerce.number().int().min(1).max(720).optional(),
   nextRunAt: z.string().datetime({ offset: true }).optional(),
@@ -33,40 +33,69 @@ const scheduleUpdateSchema = z.object({
   message: 'Provide at least one schedule change.',
 });
 
-async function validateAssignee(assignedUserId) {
-  if (!assignedUserId) return;
+async function validateAssignees(assignedUserIds) {
+  const uniqueIds = [...new Set(assignedUserIds || [])];
+  if (!uniqueIds.length) return uniqueIds;
+  const placeholders = uniqueIds.map(() => '?').join(', ');
   const [rows] = await pool.execute(
-    "SELECT id FROM users WHERE id = ? AND role = 'staff' AND is_active = TRUE LIMIT 1",
-    [assignedUserId],
+    `SELECT id FROM users WHERE id IN (${placeholders}) AND role = 'staff' AND is_active = TRUE`,
+    uniqueIds,
   );
-  if (!rows[0]) {
-    const error = new Error('Recurring tasks can only be assigned to active staff.');
+  if (rows.length !== uniqueIds.length) {
+    const error = new Error('Recurring tasks can only be assigned to active staff accounts.');
     error.status = 400;
     throw error;
   }
+  return uniqueIds;
+}
+
+async function setScheduleAssignees(connection, scheduleId, userIds, assignedBy) {
+  await connection.execute('DELETE FROM recurring_task_assignees WHERE schedule_id = ?', [scheduleId]);
+  if (userIds.length) {
+    const placeholders = userIds.map(() => '(?, ?, ?)').join(', ');
+    const values = userIds.flatMap((userId) => [scheduleId, userId, assignedBy]);
+    await connection.execute(
+      `INSERT INTO recurring_task_assignees (schedule_id, user_id, assigned_by) VALUES ${placeholders}`,
+      values,
+    );
+  }
+  await connection.execute(
+    'UPDATE recurring_task_schedules SET assigned_user_id = ? WHERE id = ?',
+    [userIds[0] || null, scheduleId],
+  );
 }
 
 function scheduleQuery(where = '') {
   return `SELECT s.id, s.title, s.description, s.priority,
-    s.assigned_user_id AS assignedUserId, assignee.name AS assigneeName,
+    COALESCE((SELECT JSON_ARRAYAGG(JSON_OBJECT(
+      'id', assigned.id, 'name', assigned.name, 'isActive', assigned.is_active
+    )) FROM recurring_task_assignees rta
+      JOIN users assigned ON assigned.id = rta.user_id
+      WHERE rta.schedule_id = s.id), JSON_ARRAY()) AS assignees,
     s.created_by AS createdBy, creator.name AS creatorName,
     s.frequency, s.due_after_hours AS dueAfterHours,
     s.next_run_at AS nextRunAt, s.last_run_at AS lastRunAt,
     s.is_active AS isActive, s.created_at AS createdAt, s.updated_at AS updatedAt,
-    COUNT(t.id) AS generatedTasks
+    (SELECT COUNT(*) FROM tasks t WHERE t.recurring_schedule_id = s.id) AS generatedTasks
    FROM recurring_task_schedules s
-   LEFT JOIN users assignee ON assignee.id = s.assigned_user_id
    JOIN users creator ON creator.id = s.created_by
-   LEFT JOIN tasks t ON t.recurring_schedule_id = s.id
    ${where}
-   GROUP BY s.id, s.title, s.description, s.priority, s.assigned_user_id, assignee.name,
-    s.created_by, creator.name, s.frequency, s.due_after_hours, s.next_run_at,
-    s.last_run_at, s.is_active, s.created_at, s.updated_at
    ORDER BY s.is_active DESC, s.next_run_at ASC`;
 }
 
 function normalize(schedule) {
-  return { ...schedule, isActive: Boolean(schedule.isActive), generatedTasks: Number(schedule.generatedTasks) };
+  let assignees = schedule.assignees || [];
+  if (typeof assignees === 'string') assignees = JSON.parse(assignees);
+  assignees = assignees.map((assignee) => ({ id: Number(assignee.id), name: assignee.name, isActive: Boolean(assignee.isActive) }));
+  return {
+    ...schedule,
+    assignees,
+    assignedUserIds: assignees.map((assignee) => assignee.id),
+    assignedUserId: assignees[0]?.id || null,
+    assigneeName: assignees.map((assignee) => assignee.name).join(', ') || null,
+    isActive: Boolean(schedule.isActive),
+    generatedTasks: Number(schedule.generatedTasks),
+  };
 }
 
 router.get('/', async (req, res) => {
@@ -82,34 +111,48 @@ router.post('/run', async (req, res) => {
 
 router.post('/', async (req, res) => {
   const input = scheduleSchema.parse(req.body);
-  await validateAssignee(input.assignedUserId);
-  const [result] = await pool.execute(
-    `INSERT INTO recurring_task_schedules
-      (title, description, priority, assigned_user_id, created_by, frequency, due_after_hours, next_run_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-    [input.title, input.description || null, input.priority, input.assignedUserId || null,
-      req.user.id, input.frequency, input.dueAfterHours, new Date(input.nextRunAt)],
-  );
-  await logActivity(req.user.id, 'recurring_task.created', { scheduleId: result.insertId });
+  const assignedUserIds = await validateAssignees(input.assignedUserIds);
+  const connection = await pool.getConnection();
+  let scheduleId;
+  try {
+    await connection.beginTransaction();
+    const [result] = await connection.execute(
+      `INSERT INTO recurring_task_schedules
+        (title, description, priority, assigned_user_id, created_by, frequency, due_after_hours, next_run_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      [input.title, input.description || null, input.priority, assignedUserIds[0] || null,
+        req.user.id, input.frequency, input.dueAfterHours, new Date(input.nextRunAt)],
+    );
+    scheduleId = result.insertId;
+    await setScheduleAssignees(connection, scheduleId, assignedUserIds, req.user.id);
+    await logActivity(req.user.id, 'recurring_task.created', { scheduleId }, connection);
+    await connection.commit();
+  } catch (error) {
+    await connection.rollback();
+    throw error;
+  } finally {
+    connection.release();
+  }
   try {
     await processAutomation();
   } catch (error) {
     console.error('New recurring schedule could not run immediately:', error);
   }
-  const [rows] = await pool.execute(scheduleQuery('WHERE s.id = ?'), [result.insertId]);
+  const [rows] = await pool.execute(scheduleQuery('WHERE s.id = ?'), [scheduleId]);
   res.status(201).json({ schedule: normalize(rows[0]) });
 });
 
 router.patch('/:id', async (req, res) => {
   const scheduleId = z.coerce.number().int().positive().parse(req.params.id);
   const input = scheduleUpdateSchema.parse(req.body);
-  if (Object.hasOwn(input, 'assignedUserId')) await validateAssignee(input.assignedUserId);
+  const assignedUserIds = Object.hasOwn(input, 'assignedUserIds')
+    ? await validateAssignees(input.assignedUserIds)
+    : null;
 
   const mappings = {
     title: ['title', (value) => value],
     description: ['description', (value) => value || null],
     priority: ['priority', (value) => value],
-    assignedUserId: ['assigned_user_id', (value) => value || null],
     frequency: ['frequency', (value) => value],
     dueAfterHours: ['due_after_hours', (value) => value],
     nextRunAt: ['next_run_at', (value) => new Date(value)],
@@ -118,17 +161,36 @@ router.patch('/:id', async (req, res) => {
   const fields = [];
   const values = [];
   for (const [key, value] of Object.entries(input)) {
+    if (key === 'assignedUserIds') continue;
     const [column, transform] = mappings[key];
     fields.push(`${column} = ?`);
     values.push(transform(value));
   }
-  values.push(scheduleId);
-  const [result] = await pool.execute(`UPDATE recurring_task_schedules SET ${fields.join(', ')} WHERE id = ?`, values);
-  if (!result.affectedRows) {
-    const [existing] = await pool.execute('SELECT id FROM recurring_task_schedules WHERE id = ?', [scheduleId]);
-    if (!existing[0]) return res.status(404).json({ message: 'Recurring schedule not found.' });
+  const connection = await pool.getConnection();
+  try {
+    await connection.beginTransaction();
+    const [existing] = await connection.execute(
+      'SELECT id FROM recurring_task_schedules WHERE id = ? FOR UPDATE',
+      [scheduleId],
+    );
+    if (!existing[0]) {
+      const error = new Error('Recurring schedule not found.');
+      error.status = 404;
+      throw error;
+    }
+    if (fields.length) {
+      values.push(scheduleId);
+      await connection.execute(`UPDATE recurring_task_schedules SET ${fields.join(', ')} WHERE id = ?`, values);
+    }
+    if (assignedUserIds) await setScheduleAssignees(connection, scheduleId, assignedUserIds, req.user.id);
+    await logActivity(req.user.id, 'recurring_task.updated', { scheduleId, fields: Object.keys(input) }, connection);
+    await connection.commit();
+  } catch (error) {
+    await connection.rollback();
+    throw error;
+  } finally {
+    connection.release();
   }
-  await logActivity(req.user.id, 'recurring_task.updated', { scheduleId, fields: Object.keys(input) });
   if (input.isActive !== false) {
     try {
       await processAutomation();

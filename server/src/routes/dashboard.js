@@ -4,7 +4,9 @@ import { pool } from '../config/database.js';
 const router = Router();
 
 router.get('/', async (req, res) => {
-  const staffFilter = req.user.role === 'staff' ? 'AND assigned_user_id = ?' : '';
+  const staffFilter = req.user.role === 'staff'
+    ? 'AND EXISTS (SELECT 1 FROM task_assignees ta WHERE ta.task_id = tasks.id AND ta.user_id = ?)'
+    : '';
   const params = req.user.role === 'staff' ? [req.user.id] : [];
   const [rows] = await pool.execute(
     `SELECT

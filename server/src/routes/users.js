@@ -110,9 +110,23 @@ router.patch('/:id', allowRoles('admin'), async (req, res) => {
       'UPDATE users SET name = ?, username = ?, role = ?, is_active = ? WHERE id = ?',
       [input.name ?? target.name, input.username ?? target.username, nextRole, nextActive, userId],
     );
-    if (!nextActive) {
+    if (!nextActive || nextRole !== 'staff') {
+      await connection.execute(
+        `DELETE ta FROM task_assignees ta
+         JOIN tasks t ON t.id = ta.task_id
+         WHERE ta.user_id = ? AND t.status <> 'completed'`,
+        [userId],
+      );
+      await connection.execute(
+        'DELETE FROM recurring_task_assignees WHERE user_id = ?',
+        [userId],
+      );
       await connection.execute(
         "UPDATE tasks SET assigned_user_id = NULL WHERE assigned_user_id = ? AND status <> 'completed'",
+        [userId],
+      );
+      await connection.execute(
+        'UPDATE recurring_task_schedules SET assigned_user_id = NULL WHERE assigned_user_id = ?',
         [userId],
       );
     }

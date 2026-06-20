@@ -2,6 +2,7 @@ import { AlertTriangle, Archive, ArrowLeft, CalendarDays, CheckCircle2, Clock3, 
 import { useCallback, useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { api } from '../api.js';
+import AssigneePicker from '../components/AssigneePicker.jsx';
 import { useAuth } from '../context/AuthContext.jsx';
 import { boardColumns } from './BoardPage.jsx';
 
@@ -33,7 +34,7 @@ function activityText(item) {
     return `moved the task from ${from} to ${to}`;
   }
   if (item.action === 'task.updated') {
-    const names = { assignedUserId: 'assignee', dueDate: 'due date', title: 'title', description: 'description', priority: 'priority' };
+    const names = { assignedUserIds: 'assignees', dueDate: 'due date', title: 'title', description: 'description', priority: 'priority' };
     const fields = (details.fields || []).map((field) => names[field] || field);
     return `updated ${fields.join(', ') || 'task details'}`;
   }
@@ -68,7 +69,7 @@ export default function TaskPage() {
         title: taskData.task.title,
         description: taskData.task.description || '',
         priority: taskData.task.priority,
-        assignedUserId: taskData.task.assignedUserId || '',
+        assignedUserIds: taskData.task.assignedUserIds || [],
         dueDate: toDateInput(taskData.task.dueDate),
       });
     } catch (requestError) {
@@ -80,7 +81,8 @@ export default function TaskPage() {
 
   useEffect(() => { load(); }, [load]);
 
-  const activeStaff = users.filter((person) => person.role === 'staff' && (person.is_active || Number(person.id) === Number(data?.task.assignedUserId)));
+  const activeStaff = users.filter((person) => person.role === 'staff'
+    && (person.is_active || data?.task.assignedUserIds?.includes(Number(person.id))));
 
   async function updateStatus(status) {
     setSaving(true); setError('');
@@ -100,7 +102,7 @@ export default function TaskPage() {
         method: 'PATCH',
         body: JSON.stringify({
           ...editForm,
-          assignedUserId: editForm.assignedUserId ? Number(editForm.assignedUserId) : null,
+          assignedUserIds: editForm.assignedUserIds.map(Number),
           dueDate: editForm.dueDate ? new Date(editForm.dueDate).toISOString() : null,
         }),
       });
@@ -163,7 +165,7 @@ export default function TaskPage() {
           <section className="detail-card status-card"><div><span className="eyebrow">Current stage</span><h2>{boardColumns.find((column) => column.id === task.status)?.title}</h2></div><label>Status<select value={task.status} disabled={saving || archived} onChange={(event) => updateStatus(event.target.value)}>{boardColumns.map((column) => <option key={column.id} value={column.id}>{column.title}</option>)}</select></label></section>
           <section className="detail-card">
             <div className="section-heading"><div><span className="eyebrow">Task information</span><h2>Details</h2></div></div>
-            {editing ? <form className="task-edit-form" onSubmit={saveDetails}><label>Title<input value={editForm.title} onChange={(event) => setEditForm({ ...editForm, title: event.target.value })} required /></label><label>Description<textarea rows="5" value={editForm.description} onChange={(event) => setEditForm({ ...editForm, description: event.target.value })} /></label><div className="form-grid"><label>Priority<select value={editForm.priority} onChange={(event) => setEditForm({ ...editForm, priority: event.target.value })}><option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option><option value="urgent">Urgent</option></select></label><label>Assignee<select value={editForm.assignedUserId} onChange={(event) => setEditForm({ ...editForm, assignedUserId: event.target.value })}><option value="">Unassigned</option>{activeStaff.map((person) => <option key={person.id} value={person.id}>{person.name}{person.is_active ? '' : ' (inactive)'}</option>)}</select></label></div><label>Due date<input type="datetime-local" value={editForm.dueDate} onChange={(event) => setEditForm({ ...editForm, dueDate: event.target.value })} /></label><button className="primary-button" disabled={saving}><Save size={16} />{saving ? 'Saving…' : 'Save task'}</button></form> : <><p className="task-description">{task.description || 'No description has been added.'}</p><div className="detail-facts"><div><UserRound size={17} /><span>Assigned to<strong>{task.assigneeName || 'Unassigned'}</strong></span></div><div className={overdue ? 'overdue' : ''}><CalendarDays size={17} /><span>Due date<strong>{formatDate(task.dueDate, true)}</strong></span></div><div><Clock3 size={17} /><span>Last updated<strong>{formatDate(task.updatedAt, true)}</strong></span></div>{task.scheduledFor && <div><Repeat2 size={17} /><span>Scheduled for<strong>{formatDate(task.scheduledFor, true)}</strong></span></div>}</div></>}
+            {editing ? <form className="task-edit-form" onSubmit={saveDetails}><label>Title<input value={editForm.title} onChange={(event) => setEditForm({ ...editForm, title: event.target.value })} required /></label><label>Description<textarea rows="5" value={editForm.description} onChange={(event) => setEditForm({ ...editForm, description: event.target.value })} /></label><div className="form-grid"><label>Priority<select value={editForm.priority} onChange={(event) => setEditForm({ ...editForm, priority: event.target.value })}><option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option><option value="urgent">Urgent</option></select></label><label>Due date<input type="datetime-local" value={editForm.dueDate} onChange={(event) => setEditForm({ ...editForm, dueDate: event.target.value })} /></label></div><AssigneePicker users={activeStaff} value={editForm.assignedUserIds} onChange={(assignedUserIds) => setEditForm({ ...editForm, assignedUserIds })} /><button className="primary-button" disabled={saving}><Save size={16} />{saving ? 'Saving…' : 'Save task'}</button></form> : <><p className="task-description">{task.description || 'No description has been added.'}</p><div className="detail-facts"><div><UserRound size={17} /><span>Assigned team<strong>{task.assigneeName || 'Unassigned'}</strong></span></div><div className={overdue ? 'overdue' : ''}><CalendarDays size={17} /><span>Due date<strong>{formatDate(task.dueDate, true)}</strong></span></div><div><Clock3 size={17} /><span>Last updated<strong>{formatDate(task.updatedAt, true)}</strong></span></div>{task.scheduledFor && <div><Repeat2 size={17} /><span>Scheduled for<strong>{formatDate(task.scheduledFor, true)}</strong></span></div>}</div></>}
           </section>
           <section className="detail-card notes-card"><div className="section-heading"><div><span className="eyebrow">Team conversation</span><h2>Notes <small>{notes.length}</small></h2></div></div>{!archived && <form className="note-form" onSubmit={addNote}><textarea rows="3" value={note} onChange={(event) => setNote(event.target.value)} placeholder="Add an update or useful warehouse detail…" maxLength="2000" required /><div><span>{note.length}/2000</span><button className="primary-button" disabled={saving || !note.trim()}><MessageSquare size={16} />Add note</button></div></form>}<div className="notes-list">{notes.map((item) => <article key={item.id}><span>{item.userName.split(' ').map((part) => part[0]).slice(0, 2).join('')}</span><div><header><strong>{item.userName}</strong><em>{item.userRole}</em><time>{formatDate(item.createdAt, true)}</time></header><p>{item.note}</p></div></article>)}{!notes.length && <div className="empty-notes"><MessageSquare size={20} />No notes yet.</div>}</div></section>
         </main>
