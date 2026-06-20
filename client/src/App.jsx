@@ -28,7 +28,8 @@ function ProtectedApp() {
         <Route path="tasks/:taskId" element={<TaskPage />} />
         <Route path="dashboard" element={<DashboardPage />} />
         <Route path="account" element={<AccountPage />} />
-        <Route path="reports" element={<RoleRoute roles={['admin', 'manager']}><ReportsPage /></RoleRoute>} />
+        <Route path="reports" element={<RoleRoute roles={['admin', 'manager']}><Navigate to="/reports/daily" replace /></RoleRoute>} />
+        <Route path="reports/:reportType" element={<RoleRoute roles={['admin', 'manager']}><ReportsPage /></RoleRoute>} />
         <Route path="team" element={<RoleRoute roles={['admin', 'manager']}><TeamPage /></RoleRoute>} />
       </Route>
       <Route path="*" element={<NotFoundPage />} />

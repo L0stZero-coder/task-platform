@@ -13,7 +13,7 @@ router.get('/', async (req, res) => {
       SUM(status != 'completed' AND due_date < NOW()) AS overdue,
       SUM(status != 'completed' AND DATE(due_date) = CURRENT_DATE()) AS dueToday,
       SUM(status = 'in_progress') AS inProgress
-    FROM tasks WHERE 1 = 1 ${staffFilter}`,
+    FROM tasks WHERE archived_at IS NULL ${staffFilter}`,
     params,
   );
 

@@ -16,3 +16,17 @@ export async function api(path, options = {}) {
   if (!response.ok) throw new Error(body.message || 'Request failed.');
   return body;
 }
+
+export async function downloadApi(path) {
+  const token = localStorage.getItem('wye_token');
+  const response = await fetch(`${API_URL}${path}`, {
+    headers: token ? { Authorization: `Bearer ${token}` } : {},
+  });
+  if (!response.ok) {
+    const body = await response.json().catch(() => ({}));
+    throw new Error(body.message || 'Download failed.');
+  }
+  const disposition = response.headers.get('Content-Disposition') || '';
+  const filename = disposition.match(/filename="([^"]+)"/)?.[1] || 'wye-report.csv';
+  return { blob: await response.blob(), filename };
+}

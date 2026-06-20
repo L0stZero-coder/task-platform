@@ -9,7 +9,7 @@ export default function AppLayout() {
   const links = [
     { to: '/board', label: 'Task board', icon: ClipboardList },
     { to: '/dashboard', label: 'Dashboard', icon: LayoutDashboard },
-    { to: '/reports', label: 'Reports', icon: BarChart3, roles: ['admin', 'manager'] },
+    { to: '/reports/daily', label: 'Reports', icon: BarChart3, roles: ['admin', 'manager'] },
     { to: '/team', label: 'Team', icon: Users, roles: ['admin', 'manager'] },
     { to: '/account', label: 'My account', icon: UserRoundCog },
   ];

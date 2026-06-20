@@ -6,6 +6,7 @@ import { authenticate } from './middleware/auth.js';
 import { errorHandler, notFound } from './middleware/errors.js';
 import authRoutes from './routes/auth.js';
 import dashboardRoutes from './routes/dashboard.js';
+import reportRoutes from './routes/reports.js';
 import taskRoutes from './routes/tasks.js';
 import userRoutes from './routes/users.js';
 
@@ -32,6 +33,7 @@ app.get('/api/health', async (req, res) => {
 
 app.use('/api/auth', authRoutes);
 app.use('/api/dashboard', authenticate, dashboardRoutes);
+app.use('/api/reports', authenticate, reportRoutes);
 app.use('/api/tasks', authenticate, taskRoutes);
 app.use('/api/users', authenticate, userRoutes);
 app.use(notFound);
