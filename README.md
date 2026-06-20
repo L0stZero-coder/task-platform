@@ -19,7 +19,7 @@ A warehouse task management application for admins, managers, and warehouse staf
 6. Create the first administrator with `npm run seed:admin -w server`.
 7. Start MySQL, the API, and the website together with `npm run dev`.
 
-The frontend runs at `http://localhost:5173` and the API at `http://localhost:4000`.
+The WYE frontend runs at `http://localhost:5174` and the API at `http://localhost:4000`.
 
 ## Useful commands
 
