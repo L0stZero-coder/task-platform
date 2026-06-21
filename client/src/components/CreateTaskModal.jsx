@@ -7,7 +7,7 @@ export default function CreateTaskModal({ users, onClose, onCreated }) {
   const [form, setForm] = useState({ title: '', description: '', priority: 'medium', assignedUserIds: [], dueDate: '' });
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
-  const staff = users.filter((person) => person.is_active && person.role === 'staff');
+  const team = users.filter((person) => person.is_active && ['manager', 'staff'].includes(person.role));
 
   async function submit(event) {
     event.preventDefault();
@@ -40,7 +40,7 @@ export default function CreateTaskModal({ users, onClose, onCreated }) {
           <label>Priority<select value={form.priority} onChange={(event) => setForm({ ...form, priority: event.target.value })}><option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option><option value="urgent">Urgent</option></select></label>
           <label>Due date<input type="datetime-local" value={form.dueDate} onChange={(event) => setForm({ ...form, dueDate: event.target.value })} /></label>
         </div>
-        <AssigneePicker users={staff} value={form.assignedUserIds} onChange={(assignedUserIds) => setForm({ ...form, assignedUserIds })} />
+        <AssigneePicker users={team} value={form.assignedUserIds} onChange={(assignedUserIds) => setForm({ ...form, assignedUserIds })} />
         {error && <div className="form-error"><AlertTriangle size={16} />{error}</div>}
         <div className="modal-actions"><button type="button" className="secondary-button" onClick={onClose}>Cancel</button><button className="primary-button" disabled={saving}>{saving ? 'Creating…' : 'Create task'}<Plus size={17} /></button></div>
       </form>

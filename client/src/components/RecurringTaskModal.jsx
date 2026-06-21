@@ -28,7 +28,7 @@ export default function RecurringTaskModal({ users, schedule, onClose, onSaved }
   });
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
-  const staff = users.filter((person) => person.is_active && person.role === 'staff');
+  const team = users.filter((person) => person.is_active && ['manager', 'staff'].includes(person.role));
 
   async function submit(event) {
     event.preventDefault();
@@ -63,7 +63,7 @@ export default function RecurringTaskModal({ users, schedule, onClose, onSaved }
           <label>Repeat<select value={form.frequency} onChange={(event) => setForm({ ...form, frequency: event.target.value })}><option value="daily">Every day</option><option value="weekly">Every week</option></select></label>
           <label>Due after<input type="number" min="1" max="720" value={form.dueAfterHours} onChange={(event) => setForm({ ...form, dueAfterHours: event.target.value })} required /><small className="field-help">Hours after each task is created.</small></label>
         </div>
-        <AssigneePicker users={staff} value={form.assignedUserIds} onChange={(assignedUserIds) => setForm({ ...form, assignedUserIds })} />
+        <AssigneePicker users={team} value={form.assignedUserIds} onChange={(assignedUserIds) => setForm({ ...form, assignedUserIds })} />
         <label>Next task creation<input type="datetime-local" value={form.nextRunAt} onChange={(event) => setForm({ ...form, nextRunAt: event.target.value })} required /><small className="field-help">Weekly schedules repeat on this weekday and time.</small></label>
         {error && <div className="form-error"><AlertTriangle size={16} />{error}</div>}
         <div className="modal-actions"><button type="button" className="secondary-button" onClick={onClose}>Cancel</button><button className="primary-button" disabled={saving}>{saving ? 'Saving…' : schedule ? 'Save schedule' : 'Create schedule'}<Repeat2 size={17} /></button></div>

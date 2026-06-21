@@ -113,7 +113,7 @@ router.patch('/:id', allowRoles('admin'), async (req, res) => {
       'UPDATE users SET name = ?, username = ?, role = ?, is_active = ? WHERE id = ?',
       [input.name ?? target.name, input.username ?? target.username, nextRole, nextActive, userId],
     );
-    if (!nextActive || nextRole !== 'staff') {
+    if (!nextActive || !['manager', 'staff'].includes(nextRole)) {
       assignmentsChanged = true;
       const [affectedTasks] = await connection.execute(
         `SELECT ta.task_id AS taskId FROM task_assignees ta

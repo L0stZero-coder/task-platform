@@ -159,7 +159,7 @@ async function getReport(type, rawQuery) {
     values,
   );
   const [staffRows] = await pool.execute(
-    `SELECT u.id AS userId, u.name AS userName, u.is_active AS isActive,
+    `SELECT u.id AS userId, u.name AS userName, u.role AS userRole, u.is_active AS isActive,
       COUNT(filtered.id) AS assignedTasks,
       SUM(filtered.id IS NOT NULL AND (CASE WHEN filtered.recurring_schedule_id IS NOT NULL THEN ta.status ELSE filtered.status END) <> 'completed') AS openTasks,
       SUM(filtered.id IS NOT NULL AND (CASE WHEN filtered.recurring_schedule_id IS NOT NULL THEN ta.status ELSE filtered.status END) = 'completed') AS completedTasks,
@@ -171,8 +171,8 @@ async function getReport(type, rawQuery) {
      FROM users u
      LEFT JOIN task_assignees ta ON ta.user_id = u.id
      LEFT JOIN (SELECT t.* FROM tasks t WHERE ${where}) filtered ON filtered.id = ta.task_id
-     WHERE u.role = 'staff' ${filters.assignedUserId ? `AND u.id = ${Number(filters.assignedUserId)}` : ''}
-     GROUP BY u.id, u.name, u.is_active
+     WHERE u.role IN ('manager', 'staff') ${filters.assignedUserId ? `AND u.id = ${Number(filters.assignedUserId)}` : ''}
+     GROUP BY u.id, u.name, u.role, u.is_active
      ORDER BY completedTasks DESC, overdueTasks ASC, u.name ASC`,
     values,
   );

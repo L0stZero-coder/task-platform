@@ -16,8 +16,8 @@ export default function AssigneePicker({ users, value, onChange, label = 'Assign
     <legend>{label}<span>{selected.size} selected</span></legend>
     <div>{users.map((person) => <label className={selected.has(Number(person.id)) ? 'selected' : ''} key={person.id}>
       <input type="checkbox" checked={selected.has(Number(person.id))} onChange={() => toggle(person.id)} />
-      <b>{initials(person.name)}</b><span>{person.name}{!person.is_active && <small>Inactive</small>}</span>
+      <b>{initials(person.name)}</b><span>{person.name}{person.role === 'manager' && <small>Manager</small>}{!person.is_active && <small>Inactive</small>}</span>
     </label>)}</div>
-    {!users.length && <small className="field-help">Create an active Staff account before assigning work.</small>}
+    {!users.length && <small className="field-help">Create an active Manager or Staff account before assigning work.</small>}
   </fieldset>;
 }

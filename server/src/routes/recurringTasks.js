@@ -39,11 +39,11 @@ async function validateAssignees(assignedUserIds) {
   if (!uniqueIds.length) return uniqueIds;
   const placeholders = uniqueIds.map(() => '?').join(', ');
   const [rows] = await pool.execute(
-    `SELECT id FROM users WHERE id IN (${placeholders}) AND role = 'staff' AND is_active = TRUE`,
+    `SELECT id FROM users WHERE id IN (${placeholders}) AND role IN ('manager', 'staff') AND is_active = TRUE`,
     uniqueIds,
   );
   if (rows.length !== uniqueIds.length) {
-    const error = new Error('Recurring tasks can only be assigned to active staff accounts.');
+    const error = new Error('Recurring tasks can only be assigned to active manager or staff accounts.');
     error.status = 400;
     throw error;
   }
