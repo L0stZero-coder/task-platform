@@ -1,6 +1,7 @@
 import { AlertTriangle, Repeat2, X } from 'lucide-react';
 import { useState } from 'react';
 import { api } from '../api.js';
+import { useAuth } from '../context/AuthContext.jsx';
 import AssigneePicker from './AssigneePicker.jsx';
 
 function localInput(value) {
@@ -17,6 +18,7 @@ function localInput(value) {
 }
 
 export default function RecurringTaskModal({ users, schedule, onClose, onSaved }) {
+  const { user } = useAuth();
   const [form, setForm] = useState({
     title: schedule?.title || '',
     description: schedule?.description || '',
@@ -28,7 +30,8 @@ export default function RecurringTaskModal({ users, schedule, onClose, onSaved }
   });
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
-  const team = users.filter((person) => person.is_active && ['manager', 'staff'].includes(person.role));
+  const team = users.filter((person) => person.is_active && (['manager', 'staff'].includes(person.role)
+    || Number(person.id) === Number(user.id)));
 
   async function submit(event) {
     event.preventDefault();

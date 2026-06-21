@@ -171,7 +171,9 @@ async function getReport(type, rawQuery) {
      FROM users u
      LEFT JOIN task_assignees ta ON ta.user_id = u.id
      LEFT JOIN (SELECT t.* FROM tasks t WHERE ${where}) filtered ON filtered.id = ta.task_id
-     WHERE u.role IN ('manager', 'staff') ${filters.assignedUserId ? `AND u.id = ${Number(filters.assignedUserId)}` : ''}
+     WHERE (u.role IN ('manager', 'staff') OR EXISTS (
+       SELECT 1 FROM task_assignees admin_ta WHERE admin_ta.user_id = u.id
+     )) ${filters.assignedUserId ? `AND u.id = ${Number(filters.assignedUserId)}` : ''}
      GROUP BY u.id, u.name, u.role, u.is_active
      ORDER BY completedTasks DESC, overdueTasks ASC, u.name ASC`,
     values,

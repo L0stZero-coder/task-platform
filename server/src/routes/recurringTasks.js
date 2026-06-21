@@ -34,16 +34,20 @@ const scheduleUpdateSchema = z.object({
   message: 'Provide at least one schedule change.',
 });
 
-async function validateAssignees(assignedUserIds) {
+async function validateAssignees(assignedUserIds, actor) {
   const uniqueIds = [...new Set(assignedUserIds || [])];
   if (!uniqueIds.length) return uniqueIds;
   const placeholders = uniqueIds.map(() => '?').join(', ');
   const [rows] = await pool.execute(
-    `SELECT id FROM users WHERE id IN (${placeholders}) AND role IN ('manager', 'staff') AND is_active = TRUE`,
+    `SELECT id, role, is_active AS isActive FROM users WHERE id IN (${placeholders})`,
     uniqueIds,
   );
-  if (rows.length !== uniqueIds.length) {
-    const error = new Error('Recurring tasks can only be assigned to active manager or staff accounts.');
+  const eligibleIds = rows
+    .filter((user) => user.isActive && (['manager', 'staff'].includes(user.role)
+      || (actor.role === 'admin' && user.role === 'admin' && Number(user.id) === Number(actor.id))))
+    .map((user) => Number(user.id));
+  if (eligibleIds.length !== uniqueIds.length) {
+    const error = new Error('Recurring tasks can be assigned to active Managers, Staff, or your own Admin account.');
     error.status = 400;
     throw error;
   }
@@ -112,7 +116,7 @@ router.post('/run', async (req, res) => {
 
 router.post('/', async (req, res) => {
   const input = scheduleSchema.parse(req.body);
-  const assignedUserIds = await validateAssignees(input.assignedUserIds);
+  const assignedUserIds = await validateAssignees(input.assignedUserIds, req.user);
   const connection = await pool.getConnection();
   let scheduleId;
   try {
@@ -148,7 +152,7 @@ router.patch('/:id', async (req, res) => {
   const scheduleId = z.coerce.number().int().positive().parse(req.params.id);
   const input = scheduleUpdateSchema.parse(req.body);
   const assignedUserIds = Object.hasOwn(input, 'assignedUserIds')
-    ? await validateAssignees(input.assignedUserIds)
+    ? await validateAssignees(input.assignedUserIds, req.user)
     : null;
 
   const mappings = {

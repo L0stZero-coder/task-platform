@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { BarChart3, Bell, ClipboardList, LayoutDashboard, LogOut, Menu, Repeat2, UserRoundCog, Users, Warehouse, X } from 'lucide-react';
+import { BarChart3, Bell, ClipboardList, LayoutDashboard, ListTodo, LogOut, Menu, Repeat2, UserRoundCog, Users, Warehouse, X } from 'lucide-react';
 import { NavLink, Outlet } from 'react-router-dom';
 import { api } from '../api.js';
 import { useAuth } from '../context/AuthContext.jsx';
@@ -27,6 +27,7 @@ export default function AppLayout() {
 
   const links = [
     { to: '/board', label: 'Task board', icon: ClipboardList },
+    { to: '/my-tasks', label: 'My tasks', icon: ListTodo, roles: ['admin', 'manager'] },
     { to: '/dashboard', label: 'Dashboard', icon: LayoutDashboard },
     { to: '/reports/daily', label: 'Reports', icon: BarChart3, roles: ['admin', 'manager'] },
     { to: '/recurring-tasks', label: 'Recurring tasks', icon: Repeat2, roles: ['admin', 'manager'] },

@@ -1,13 +1,16 @@
 import { AlertTriangle, Plus, X } from 'lucide-react';
 import { useState } from 'react';
 import { api } from '../api.js';
+import { useAuth } from '../context/AuthContext.jsx';
 import AssigneePicker from './AssigneePicker.jsx';
 
 export default function CreateTaskModal({ users, onClose, onCreated }) {
+  const { user } = useAuth();
   const [form, setForm] = useState({ title: '', description: '', priority: 'medium', assignedUserIds: [], dueDate: '' });
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
-  const team = users.filter((person) => person.is_active && ['manager', 'staff'].includes(person.role));
+  const team = users.filter((person) => person.is_active && (['manager', 'staff'].includes(person.role)
+    || Number(person.id) === Number(user.id)));
 
   async function submit(event) {
     event.preventDefault();

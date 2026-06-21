@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, Navigate, NavLink, useParams } from 'react-router-dom';
 import { api, downloadApi } from '../api.js';
 import PageHeader from '../components/PageHeader.jsx';
+import { useAuth } from '../context/AuthContext.jsx';
 import { useRealtime } from '../context/RealtimeContext.jsx';
 
 const reportTypes = {
@@ -48,6 +49,7 @@ function Breakdown({ title, items, labels = {} }) {
 }
 
 export default function ReportsPage() {
+  const { user } = useAuth();
   const { taskRevision } = useRealtime();
   const { reportType } = useParams();
   const type = reportType || 'daily';
@@ -80,14 +82,15 @@ export default function ReportsPage() {
       ]);
       if (requestId !== requestIdRef.current) return;
       setReport(reportData);
-      setAssignees(userData.users.filter((person) => ['manager', 'staff'].includes(person.role)));
+      setAssignees(userData.users.filter((person) => ['manager', 'staff'].includes(person.role)
+        || Number(person.id) === Number(user.id)));
     } catch (requestError) {
       if (requestId !== requestIdRef.current) return;
       setError(requestError.message);
     } finally {
       if (requestId === requestIdRef.current) setLoading(false);
     }
-  }, [config, filters, type]);
+  }, [config, filters, type, user.id]);
 
   useEffect(() => { load(); }, [load]);
   useEffect(() => {

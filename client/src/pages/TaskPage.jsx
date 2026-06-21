@@ -94,7 +94,7 @@ export default function TaskPage() {
     load({ background: true });
   }, [editing, lastTaskEvent, load, saving, taskId]);
 
-  const activeTeam = users.filter((person) => ['manager', 'staff'].includes(person.role)
+  const activeTeam = users.filter((person) => (['manager', 'staff'].includes(person.role) || Number(person.id) === Number(user.id))
     && (person.is_active || data?.task.assignedUserIds?.includes(Number(person.id))));
 
   async function updateStatus(status) {
@@ -166,7 +166,7 @@ export default function TaskPage() {
   const archived = Boolean(task.archivedAt);
   const overdue = task.dueDate && new Date(task.dueDate) < new Date() && task.status !== 'completed';
   const individualStatus = Boolean(task.recurringScheduleId);
-  const personalRecurringStatus = individualStatus && !isAdmin && task.assignedUserIds.includes(Number(user.id));
+  const personalRecurringStatus = individualStatus && task.assignedUserIds.includes(Number(user.id));
   const statusLabel = (status) => boardColumns.find((column) => column.id === status)?.title || status;
 
   return (

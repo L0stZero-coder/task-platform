@@ -41,16 +41,20 @@ const statusSchema = z.object({ status: z.enum(statuses) });
 const noteSchema = z.object({ note: z.string().trim().min(1).max(2000) });
 const archiveSchema = z.object({ archived: z.boolean() });
 
-async function validateAssignees(assignedUserIds) {
+async function validateAssignees(assignedUserIds, actor) {
   const uniqueIds = [...new Set(assignedUserIds || [])];
   if (!uniqueIds.length) return uniqueIds;
   const placeholders = uniqueIds.map(() => '?').join(', ');
   const [rows] = await pool.execute(
-    `SELECT id FROM users WHERE id IN (${placeholders}) AND role IN ('manager', 'staff') AND is_active = TRUE`,
+    `SELECT id, role, is_active AS isActive FROM users WHERE id IN (${placeholders})`,
     uniqueIds,
   );
-  if (rows.length !== uniqueIds.length) {
-    const error = new Error('Tasks can only be assigned to active manager or staff accounts.');
+  const eligibleIds = rows
+    .filter((user) => user.isActive && (['manager', 'staff'].includes(user.role)
+      || (actor.role === 'admin' && user.role === 'admin' && Number(user.id) === Number(actor.id))))
+    .map((user) => Number(user.id));
+  if (eligibleIds.length !== uniqueIds.length) {
+    const error = new Error('Tasks can be assigned to active Managers, Staff, or your own Admin account.');
     error.status = 400;
     throw error;
   }
@@ -96,7 +100,7 @@ function normalizeTask(task, user) {
     status: assignee.status,
     completedAt: assignee.completedAt || null,
   }));
-  const viewerAssignment = user?.role !== 'admin' && task.recurringScheduleId
+  const viewerAssignment = user && task.recurringScheduleId
     ? assignees.find((assignee) => assignee.id === Number(user.id))
     : null;
   return {
@@ -226,7 +230,7 @@ router.get('/:id', async (req, res) => {
 
 router.post('/', allowRoles('admin', 'manager'), async (req, res) => {
   const input = taskSchema.parse(req.body);
-  const assignedUserIds = await validateAssignees(input.assignedUserIds);
+  const assignedUserIds = await validateAssignees(input.assignedUserIds, req.user);
   const connection = await pool.getConnection();
   let taskId;
   try {
@@ -256,7 +260,7 @@ router.patch('/:id', allowRoles('admin', 'manager'), async (req, res) => {
   const taskId = z.coerce.number().int().positive().parse(req.params.id);
   const input = taskUpdateSchema.parse(req.body);
   const assignedUserIds = Object.hasOwn(input, 'assignedUserIds')
-    ? await validateAssignees(input.assignedUserIds)
+    ? await validateAssignees(input.assignedUserIds, req.user)
     : null;
   const connection = await pool.getConnection();
   try {
@@ -347,7 +351,7 @@ router.patch('/:id/status', async (req, res) => {
       throw error;
     }
 
-    const personalStatus = req.user.role !== 'admin' && Boolean(task.recurringScheduleId) && Boolean(task.isAssigned);
+    const personalStatus = Boolean(task.recurringScheduleId) && Boolean(task.isAssigned);
     let previousStatus = task.status;
     let overallStatus;
     if (personalStatus) {
