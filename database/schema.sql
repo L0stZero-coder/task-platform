@@ -24,6 +24,7 @@ CREATE TABLE IF NOT EXISTS tasks (
   priority ENUM('low', 'medium', 'high', 'urgent') NOT NULL DEFAULT 'medium',
   status ENUM('todo', 'in_progress', 'waiting', 'completed') NOT NULL DEFAULT 'todo',
   assigned_user_id BIGINT UNSIGNED NULL,
+  team_leader_user_id BIGINT UNSIGNED NULL,
   created_by BIGINT UNSIGNED NOT NULL,
   due_date DATETIME NULL,
   completed_at DATETIME NULL,
@@ -34,9 +35,11 @@ CREATE TABLE IF NOT EXISTS tasks (
   PRIMARY KEY (id),
   KEY idx_tasks_status (status),
   KEY idx_tasks_assigned_user (assigned_user_id),
+  KEY idx_tasks_team_leader (team_leader_user_id),
   KEY idx_tasks_due_date (due_date),
   KEY idx_tasks_archived_at (archived_at),
   CONSTRAINT fk_tasks_assigned_user FOREIGN KEY (assigned_user_id) REFERENCES users(id) ON DELETE SET NULL,
+  CONSTRAINT fk_tasks_team_leader FOREIGN KEY (team_leader_user_id) REFERENCES users(id) ON DELETE SET NULL,
   CONSTRAINT fk_tasks_created_by FOREIGN KEY (created_by) REFERENCES users(id) ON DELETE RESTRICT,
   CONSTRAINT fk_tasks_archived_by FOREIGN KEY (archived_by) REFERENCES users(id) ON DELETE SET NULL
 );
@@ -120,6 +123,25 @@ CREATE TABLE IF NOT EXISTS task_history (
   KEY idx_task_history_task (task_id),
   CONSTRAINT fk_task_history_task FOREIGN KEY (task_id) REFERENCES tasks(id) ON DELETE CASCADE,
   CONSTRAINT fk_task_history_user FOREIGN KEY (changed_by) REFERENCES users(id) ON DELETE RESTRICT
+);
+
+CREATE TABLE IF NOT EXISTS task_performance_feedback (
+  id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  task_id BIGINT UNSIGNED NOT NULL,
+  reviewer_user_id BIGINT UNSIGNED NOT NULL,
+  reviewee_user_id BIGINT UNSIGNED NOT NULL,
+  rating TINYINT UNSIGNED NOT NULL,
+  comment TEXT NOT NULL,
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (id),
+  UNIQUE KEY uq_task_feedback_reviewer_reviewee (task_id, reviewer_user_id, reviewee_user_id),
+  KEY idx_task_feedback_reviewee (reviewee_user_id, created_at),
+  CONSTRAINT fk_task_feedback_task FOREIGN KEY (task_id) REFERENCES tasks(id) ON DELETE CASCADE,
+  CONSTRAINT fk_task_feedback_reviewer FOREIGN KEY (reviewer_user_id) REFERENCES users(id) ON DELETE CASCADE,
+  CONSTRAINT fk_task_feedback_reviewee FOREIGN KEY (reviewee_user_id) REFERENCES users(id) ON DELETE CASCADE,
+  CONSTRAINT chk_task_feedback_rating CHECK (rating BETWEEN 1 AND 5),
+  CONSTRAINT chk_task_feedback_people CHECK (reviewer_user_id <> reviewee_user_id)
 );
 
 CREATE TABLE IF NOT EXISTS activity_logs (

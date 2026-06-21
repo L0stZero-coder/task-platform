@@ -1,4 +1,4 @@
-import { AlertTriangle, Archive, ArrowLeft, CalendarDays, CheckCircle2, Clock3, Edit3, MessageSquare, RefreshCw, Repeat2, RotateCcw, Save, Trash2, UserRound, X } from 'lucide-react';
+import { AlertTriangle, Archive, ArrowLeft, CalendarDays, CheckCircle2, Clock3, Edit3, MessageSquare, RefreshCw, Repeat2, RotateCcw, Save, Star, Trash2, UserCheck, UserRound, X } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { api } from '../api.js';
@@ -28,6 +28,7 @@ function activityText(item) {
     'task.note_added': 'added a note',
     'task.archived': 'archived this task',
     'task.restored': 'restored this task',
+    'task.performance_feedback_added': 'added performance feedback',
   };
   if (item.action === 'task.status_changed') {
     const from = boardColumns.find((column) => column.id === details.from)?.title || details.from;
@@ -35,7 +36,7 @@ function activityText(item) {
     return `${details.scope === 'personal' ? 'moved their assignment' : 'moved all assignments'} from ${from} to ${to}`;
   }
   if (item.action === 'task.updated') {
-    const names = { assignedUserIds: 'assignees', dueDate: 'due date', title: 'title', description: 'description', priority: 'priority' };
+    const names = { assignedUserIds: 'assignees', teamLeaderUserId: 'Team Leader', dueDate: 'due date', title: 'title', description: 'description', priority: 'priority' };
     const fields = (details.fields || []).map((field) => names[field] || field);
     return `updated ${fields.join(', ') || 'task details'}`;
   }
@@ -51,6 +52,7 @@ export default function TaskPage() {
   const [users, setUsers] = useState([]);
   const [editForm, setEditForm] = useState(null);
   const [note, setNote] = useState('');
+  const [feedbackDrafts, setFeedbackDrafts] = useState({});
   const [editing, setEditing] = useState(false);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -73,8 +75,13 @@ export default function TaskPage() {
         description: taskData.task.description || '',
         priority: taskData.task.priority,
         assignedUserIds: taskData.task.assignedUserIds || [],
+        teamLeaderUserId: taskData.task.teamLeaderUserId || '',
         dueDate: toDateInput(taskData.task.dueDate),
       });
+      setFeedbackDrafts(Object.fromEntries((taskData.feedback || []).map((item) => [item.revieweeUserId, {
+        rating: String(item.rating),
+        comment: item.comment,
+      }])));
     } catch (requestError) {
       setError(requestError.message);
       if (requestError.status === 403 || requestError.status === 404) setData(null);
@@ -96,6 +103,13 @@ export default function TaskPage() {
 
   const activeTeam = users.filter((person) => (['manager', 'staff'].includes(person.role) || Number(person.id) === Number(user.id))
     && (person.is_active || data?.task.assignedUserIds?.includes(Number(person.id))));
+  const leaderCandidates = activeTeam.filter((person) => person.role === 'staff' && person.is_active
+    && editForm?.assignedUserIds.map(Number).includes(Number(person.id)));
+
+  function setEditAssignees(assignedUserIds) {
+    const leaderStillAssigned = assignedUserIds.map(Number).includes(Number(editForm.teamLeaderUserId));
+    setEditForm({ ...editForm, assignedUserIds, teamLeaderUserId: leaderStillAssigned ? editForm.teamLeaderUserId : '' });
+  }
 
   async function updateStatus(status) {
     setSaving(true); setError('');
@@ -116,6 +130,7 @@ export default function TaskPage() {
         body: JSON.stringify({
           ...editForm,
           assignedUserIds: editForm.assignedUserIds.map(Number),
+          teamLeaderUserId: editForm.teamLeaderUserId ? Number(editForm.teamLeaderUserId) : null,
           dueDate: editForm.dueDate ? new Date(editForm.dueDate).toISOString() : null,
         }),
       });
@@ -134,6 +149,22 @@ export default function TaskPage() {
       const result = await api(`/tasks/${taskId}/notes`, { method: 'POST', body: JSON.stringify({ note }) });
       setData((current) => ({ ...current, notes: [result.note, ...current.notes] }));
       setNote(''); setNotice('Note added.');
+      await load();
+    } catch (requestError) { setError(requestError.message); }
+    finally { setSaving(false); }
+  }
+
+  async function saveFeedback(event, revieweeUserId) {
+    event.preventDefault();
+    const draft = feedbackDrafts[revieweeUserId] || { rating: '3', comment: '' };
+    if (!draft.comment.trim()) return;
+    setSaving(true); setError('');
+    try {
+      await api(`/tasks/${taskId}/feedback/${revieweeUserId}`, {
+        method: 'PUT',
+        body: JSON.stringify({ rating: Number(draft.rating), comment: draft.comment }),
+      });
+      setNotice('Performance feedback saved.');
       await load();
     } catch (requestError) { setError(requestError.message); }
     finally { setSaving(false); }
@@ -162,11 +193,14 @@ export default function TaskPage() {
   if (loading) return <div className="page"><div className="loading-state"><RefreshCw className="spin" />Loading task…</div></div>;
   if (!data) return <div className="page"><Link className="back-link" to="/board"><ArrowLeft size={16} />Back to board</Link><div className="empty-page"><AlertTriangle /><h2>{error || 'Task not found'}</h2></div></div>;
 
-  const { task, notes, activity, history } = data;
+  const { task, notes, activity, history, feedback = [] } = data;
   const archived = Boolean(task.archivedAt);
   const overdue = task.dueDate && new Date(task.dueDate) < new Date() && task.status !== 'completed';
   const individualStatus = Boolean(task.recurringScheduleId);
   const personalRecurringStatus = individualStatus && task.assignedUserIds.includes(Number(user.id));
+  const isTeamLeader = user.role === 'staff' && Number(task.teamLeaderUserId) === Number(user.id);
+  const feedbackTargets = task.assignees.filter((assignee) => Number(assignee.id) !== Number(task.teamLeaderUserId)
+    && assignee.role === 'staff');
   const statusLabel = (status) => boardColumns.find((column) => column.id === status)?.title || status;
 
   return (
@@ -181,8 +215,17 @@ export default function TaskPage() {
           <section className="detail-card status-card"><div><span className="eyebrow">{individualStatus ? (personalRecurringStatus ? 'Your stage' : 'Overall stage') : 'Current stage'}</span><h2>{statusLabel(task.status)}</h2>{individualStatus && <p>{personalRecurringStatus ? 'Your teammates keep their own status.' : 'Changing this moves every assignee.'}</p>}</div><label>Status<select value={task.status} disabled={saving || archived} onChange={(event) => updateStatus(event.target.value)}>{boardColumns.map((column) => <option key={column.id} value={column.id}>{column.title}</option>)}</select></label></section>
           <section className="detail-card">
             <div className="section-heading"><div><span className="eyebrow">Task information</span><h2>Details</h2></div></div>
-            {editing ? <form className="task-edit-form" onSubmit={saveDetails}><label>Title<input value={editForm.title} onChange={(event) => setEditForm({ ...editForm, title: event.target.value })} required /></label><label>Description<textarea rows="5" value={editForm.description} onChange={(event) => setEditForm({ ...editForm, description: event.target.value })} /></label><div className="form-grid"><label>Priority<select value={editForm.priority} onChange={(event) => setEditForm({ ...editForm, priority: event.target.value })}><option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option><option value="urgent">Urgent</option></select></label><label>Due date<input type="datetime-local" value={editForm.dueDate} onChange={(event) => setEditForm({ ...editForm, dueDate: event.target.value })} /></label></div><AssigneePicker users={activeTeam} value={editForm.assignedUserIds} onChange={(assignedUserIds) => setEditForm({ ...editForm, assignedUserIds })} /><button className="primary-button" disabled={saving}><Save size={16} />{saving ? 'Saving…' : 'Save task'}</button></form> : <><p className="task-description">{task.description || 'No description has been added.'}</p><div className="detail-facts"><div><UserRound size={17} /><span>Assigned team<strong>{task.assigneeName || 'Unassigned'}</strong></span></div><div className={overdue ? 'overdue' : ''}><CalendarDays size={17} /><span>Due date<strong>{formatDate(task.dueDate, true)}</strong></span></div><div><Clock3 size={17} /><span>Last updated<strong>{formatDate(task.updatedAt, true)}</strong></span></div>{task.scheduledFor && <div><Repeat2 size={17} /><span>Scheduled for<strong>{formatDate(task.scheduledFor, true)}</strong></span></div>}</div>{individualStatus && task.assignees.length > 0 && <div className="assignee-progress"><span className="eyebrow">Individual progress</span>{task.assignees.map((assignee) => <div key={assignee.id}><strong>{assignee.name}</strong><em className={`member-status ${assignee.status}`}>{statusLabel(assignee.status)}</em></div>)}</div>}</>}
+            {editing ? <form className="task-edit-form" onSubmit={saveDetails}><label>Title<input value={editForm.title} onChange={(event) => setEditForm({ ...editForm, title: event.target.value })} required /></label><label>Description<textarea rows="5" value={editForm.description} onChange={(event) => setEditForm({ ...editForm, description: event.target.value })} /></label><div className="form-grid"><label>Priority<select value={editForm.priority} onChange={(event) => setEditForm({ ...editForm, priority: event.target.value })}><option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option><option value="urgent">Urgent</option></select></label><label>Due date<input type="datetime-local" value={editForm.dueDate} onChange={(event) => setEditForm({ ...editForm, dueDate: event.target.value })} /></label></div><AssigneePicker users={activeTeam} value={editForm.assignedUserIds} onChange={setEditAssignees} /><label>Team Leader<select value={editForm.teamLeaderUserId} onChange={(event) => setEditForm({ ...editForm, teamLeaderUserId: event.target.value })}><option value="">No Team Leader</option>{leaderCandidates.map((person) => <option key={person.id} value={person.id}>{person.name}</option>)}</select><small className="field-help">The Team Leader must be an assigned Staff member.</small></label><button className="primary-button" disabled={saving}><Save size={16} />{saving ? 'Saving…' : 'Save task'}</button></form> : <><p className="task-description">{task.description || 'No description has been added.'}</p><div className="detail-facts"><div><UserRound size={17} /><span>Assigned team<strong>{task.assigneeName || 'Unassigned'}</strong></span></div><div><UserCheck size={17} /><span>Team Leader<strong>{task.teamLeaderName || 'Not assigned'}</strong></span></div><div className={overdue ? 'overdue' : ''}><CalendarDays size={17} /><span>Due date<strong>{formatDate(task.dueDate, true)}</strong></span></div><div><Clock3 size={17} /><span>Last updated<strong>{formatDate(task.updatedAt, true)}</strong></span></div>{task.scheduledFor && <div><Repeat2 size={17} /><span>Scheduled for<strong>{formatDate(task.scheduledFor, true)}</strong></span></div>}</div>{individualStatus && task.assignees.length > 0 && <div className="assignee-progress"><span className="eyebrow">Individual progress</span>{task.assignees.map((assignee) => <div key={assignee.id}><strong>{assignee.name}</strong><em className={`member-status ${assignee.status}`}>{statusLabel(assignee.status)}</em></div>)}</div>}</>}
           </section>
+          {(task.teamLeaderUserId || feedback.length > 0) && <section className="detail-card feedback-card">
+            <div className="section-heading"><div><span className="eyebrow">Team Leader review</span><h2>Performance feedback <small>{feedback.length}</small></h2></div><Star size={19} /></div>
+            {isTeamLeader && !archived && <div className="feedback-forms">{feedbackTargets.map((assignee) => {
+              const existing = feedback.find((item) => Number(item.revieweeUserId) === Number(assignee.id));
+              const draft = feedbackDrafts[assignee.id] || { rating: String(existing?.rating || 3), comment: existing?.comment || '' };
+              return <form key={assignee.id} onSubmit={(event) => saveFeedback(event, assignee.id)}><header><strong>{assignee.name}</strong>{existing && <span>Feedback saved</span>}</header><label>Performance rating<select value={draft.rating} onChange={(event) => setFeedbackDrafts({ ...feedbackDrafts, [assignee.id]: { ...draft, rating: event.target.value } })}><option value="1">1 - Needs improvement</option><option value="2">2 - Developing</option><option value="3">3 - Good</option><option value="4">4 - Very good</option><option value="5">5 - Excellent</option></select></label><label>Feedback<textarea rows="3" maxLength="2000" value={draft.comment} onChange={(event) => setFeedbackDrafts({ ...feedbackDrafts, [assignee.id]: { ...draft, comment: event.target.value } })} placeholder="Describe performance, strengths, and improvements…" required /></label><button className="primary-button" disabled={saving || !draft.comment.trim()}><Save size={15} />{existing ? 'Update feedback' : 'Save feedback'}</button></form>;
+            })}{!feedbackTargets.length && <p className="empty-activity">Assign another Staff member to this task before giving feedback.</p>}</div>}
+            {!isTeamLeader && <div className="feedback-list">{feedback.map((item) => <article key={item.id}><header><strong>{item.revieweeName}</strong><span>{'★'.repeat(item.rating)}{'☆'.repeat(5 - item.rating)}</span></header><p>{item.comment}</p><small>Reviewed by {item.reviewerName} · {formatDate(item.updatedAt, true)}</small></article>)}{!feedback.length && <p className="empty-activity">No performance feedback has been added yet.</p>}</div>}
+          </section>}
           <section className="detail-card notes-card"><div className="section-heading"><div><span className="eyebrow">Team conversation</span><h2>Notes <small>{notes.length}</small></h2></div></div>{!archived && <form className="note-form" onSubmit={addNote}><textarea rows="3" value={note} onChange={(event) => setNote(event.target.value)} placeholder="Add an update or useful warehouse detail…" maxLength="2000" required /><div><span>{note.length}/2000</span><button className="primary-button" disabled={saving || !note.trim()}><MessageSquare size={16} />Add note</button></div></form>}<div className="notes-list">{notes.map((item) => <article key={item.id}><span>{item.userName.split(' ').map((part) => part[0]).slice(0, 2).join('')}</span><div><header><strong>{item.userName}</strong><em>{item.userRole}</em><time>{formatDate(item.createdAt, true)}</time></header><p>{item.note}</p></div></article>)}{!notes.length && <div className="empty-notes"><MessageSquare size={20} />No notes yet.</div>}</div></section>
         </main>
         <aside className="task-side-column">

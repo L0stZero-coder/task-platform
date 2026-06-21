@@ -113,6 +113,13 @@ router.patch('/:id', allowRoles('admin'), async (req, res) => {
       'UPDATE users SET name = ?, username = ?, role = ?, is_active = ? WHERE id = ?',
       [input.name ?? target.name, input.username ?? target.username, nextRole, nextActive, userId],
     );
+    if (!nextActive || nextRole !== 'staff') {
+      const [leaderResult] = await connection.execute(
+        'UPDATE tasks SET team_leader_user_id = NULL WHERE team_leader_user_id = ?',
+        [userId],
+      );
+      if (leaderResult.affectedRows) assignmentsChanged = true;
+    }
     if (!nextActive) {
       assignmentsChanged = true;
       const [affectedTasks] = await connection.execute(

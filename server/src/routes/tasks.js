@@ -16,6 +16,7 @@ const taskSchema = z.object({
   description: z.string().trim().max(5000).optional().default(''),
   priority: z.enum(priorities).default('medium'),
   assignedUserIds: z.array(z.coerce.number().int().positive()).max(50).default([]),
+  teamLeaderUserId: z.coerce.number().int().positive().nullable().optional().default(null),
   dueDate: z.string().datetime({ offset: true }).nullable().optional(),
 });
 
@@ -24,6 +25,7 @@ const taskUpdateSchema = z.object({
   description: z.string().trim().max(5000).optional(),
   priority: z.enum(priorities).optional(),
   assignedUserIds: z.array(z.coerce.number().int().positive()).max(50).optional(),
+  teamLeaderUserId: z.coerce.number().int().positive().nullable().optional(),
   dueDate: z.string().datetime({ offset: true }).nullable().optional(),
 }).refine((value) => Object.keys(value).length > 0, {
   message: 'Provide at least one task change.',
@@ -39,6 +41,10 @@ const listFiltersSchema = z.object({
 
 const statusSchema = z.object({ status: z.enum(statuses) });
 const noteSchema = z.object({ note: z.string().trim().min(1).max(2000) });
+const feedbackSchema = z.object({
+  rating: z.coerce.number().int().min(1).max(5),
+  comment: z.string().trim().min(1).max(2000),
+});
 const archiveSchema = z.object({ archived: z.boolean() });
 
 async function validateAssignees(assignedUserIds, actor) {
@@ -59,6 +65,25 @@ async function validateAssignees(assignedUserIds, actor) {
     throw error;
   }
   return uniqueIds;
+}
+
+async function validateTeamLeader(teamLeaderUserId, assignedUserIds, connection = pool) {
+  if (!teamLeaderUserId) return null;
+  if (!assignedUserIds.includes(Number(teamLeaderUserId))) {
+    const error = new Error('The Team Leader must also be assigned to this task.');
+    error.status = 400;
+    throw error;
+  }
+  const [rows] = await connection.execute(
+    "SELECT id FROM users WHERE id = ? AND role = 'staff' AND is_active = TRUE",
+    [teamLeaderUserId],
+  );
+  if (!rows[0]) {
+    const error = new Error('The Team Leader must be an active Staff account.');
+    error.status = 400;
+    throw error;
+  }
+  return Number(teamLeaderUserId);
 }
 
 async function setTaskAssignees(connection, taskId, userIds, assignedBy) {
@@ -96,6 +121,7 @@ function normalizeTask(task, user) {
   assignees = assignees.map((assignee) => ({
     id: Number(assignee.id),
     name: assignee.name,
+    role: assignee.role,
     isActive: Boolean(assignee.isActive),
     status: assignee.status,
     completedAt: assignee.completedAt || null,
@@ -113,6 +139,7 @@ function normalizeTask(task, user) {
     assignedUserIds: assignees.map((assignee) => assignee.id),
     assignedUserId: assignees[0]?.id || null,
     assigneeName: assignees.map((assignee) => assignee.name).join(', ') || null,
+    teamLeaderUserId: task.teamLeaderUserId ? Number(task.teamLeaderUserId) : null,
   };
 }
 
@@ -120,20 +147,23 @@ function taskQuery(whereClause = '') {
   return `
     SELECT t.id, t.title, t.description, t.priority, t.status,
       t.created_by AS createdBy,
+      t.team_leader_user_id AS teamLeaderUserId,
       t.due_date AS dueDate, t.completed_at AS completedAt,
       t.archived_at AS archivedAt, t.archived_by AS archivedBy,
       t.recurring_schedule_id AS recurringScheduleId, t.scheduled_for AS scheduledFor,
       t.created_at AS createdAt, t.updated_at AS updatedAt,
       COALESCE((SELECT JSON_ARRAYAGG(JSON_OBJECT(
-        'id', assigned.id, 'name', assigned.name, 'isActive', assigned.is_active,
+        'id', assigned.id, 'name', assigned.name, 'role', assigned.role, 'isActive', assigned.is_active,
         'status', ta.status, 'completedAt', ta.completed_at
       )) FROM task_assignees ta
         JOIN users assigned ON assigned.id = ta.user_id
         WHERE ta.task_id = t.id), JSON_ARRAY()) AS assignees,
       creator.name AS creatorName,
+      team_leader.name AS teamLeaderName,
       archiver.name AS archiverName
     FROM tasks t
     JOIN users creator ON creator.id = t.created_by
+    LEFT JOIN users team_leader ON team_leader.id = t.team_leader_user_id
     LEFT JOIN users archiver ON archiver.id = t.archived_by
     ${whereClause}
     ORDER BY FIELD(t.priority, 'urgent', 'high', 'medium', 'low'), t.due_date IS NULL, t.due_date ASC, t.created_at DESC
@@ -225,20 +255,36 @@ router.get('/:id', async (req, res) => {
      ORDER BY a.created_at DESC`,
     [taskId],
   );
-  res.json({ task, notes, history, activity });
+  const canViewAllFeedback = ['admin', 'manager'].includes(req.user.role)
+    || Number(task.teamLeaderUserId) === Number(req.user.id);
+  const [feedback] = await pool.execute(
+    `SELECT f.id, f.task_id AS taskId, f.reviewer_user_id AS reviewerUserId,
+      f.reviewee_user_id AS revieweeUserId, f.rating, f.comment,
+      f.created_at AS createdAt, f.updated_at AS updatedAt,
+      reviewer.name AS reviewerName, reviewee.name AS revieweeName
+     FROM task_performance_feedback f
+     JOIN users reviewer ON reviewer.id = f.reviewer_user_id
+     JOIN users reviewee ON reviewee.id = f.reviewee_user_id
+     WHERE f.task_id = ? ${canViewAllFeedback ? '' : 'AND f.reviewee_user_id = ?'}
+     ORDER BY reviewee.name ASC`,
+    canViewAllFeedback ? [taskId] : [taskId, req.user.id],
+  );
+  res.json({ task, notes, history, activity, feedback });
 });
 
 router.post('/', allowRoles('admin', 'manager'), async (req, res) => {
   const input = taskSchema.parse(req.body);
   const assignedUserIds = await validateAssignees(input.assignedUserIds, req.user);
+  const teamLeaderUserId = await validateTeamLeader(input.teamLeaderUserId, assignedUserIds);
   const connection = await pool.getConnection();
   let taskId;
   try {
     await connection.beginTransaction();
     const [result] = await connection.execute(
-      `INSERT INTO tasks (title, description, priority, assigned_user_id, created_by, due_date)
-       VALUES (?, ?, ?, ?, ?, ?)`,
-      [input.title, input.description || null, input.priority, assignedUserIds[0] || null, req.user.id, input.dueDate ? new Date(input.dueDate) : null],
+      `INSERT INTO tasks (title, description, priority, assigned_user_id, team_leader_user_id, created_by, due_date)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      [input.title, input.description || null, input.priority, assignedUserIds[0] || null,
+        teamLeaderUserId, req.user.id, input.dueDate ? new Date(input.dueDate) : null],
     );
     taskId = result.insertId;
     await setTaskAssignees(connection, taskId, assignedUserIds, req.user.id);
@@ -266,7 +312,8 @@ router.patch('/:id', allowRoles('admin', 'manager'), async (req, res) => {
   try {
     await connection.beginTransaction();
     const [existingRows] = await connection.execute(
-      'SELECT id, title, archived_at AS archivedAt FROM tasks WHERE id = ? FOR UPDATE',
+      `SELECT id, title, team_leader_user_id AS teamLeaderUserId,
+        archived_at AS archivedAt FROM tasks WHERE id = ? FOR UPDATE`,
       [taskId],
     );
     const existing = existingRows[0];
@@ -285,6 +332,14 @@ router.patch('/:id', allowRoles('admin', 'manager'), async (req, res) => {
       [taskId],
     );
     const existingAssigneeIds = existingAssigneeRows.map((row) => Number(row.userId));
+    const effectiveAssigneeIds = assignedUserIds || existingAssigneeIds;
+    let teamLeaderUserId = existing.teamLeaderUserId ? Number(existing.teamLeaderUserId) : null;
+    if (Object.hasOwn(input, 'teamLeaderUserId')) {
+      teamLeaderUserId = await validateTeamLeader(input.teamLeaderUserId, effectiveAssigneeIds, connection);
+    } else if (teamLeaderUserId && !effectiveAssigneeIds.includes(teamLeaderUserId)) {
+      teamLeaderUserId = null;
+    }
+    const teamLeaderChanged = teamLeaderUserId !== (existing.teamLeaderUserId ? Number(existing.teamLeaderUserId) : null);
 
     const fields = [];
     const values = [];
@@ -295,10 +350,14 @@ router.patch('/:id', allowRoles('admin', 'manager'), async (req, res) => {
       dueDate: ['due_date', (value) => value ? new Date(value) : null],
     };
     for (const [key, value] of Object.entries(input)) {
-      if (key === 'assignedUserIds') continue;
+      if (key === 'assignedUserIds' || key === 'teamLeaderUserId') continue;
       const [column, transform] = mappings[key];
       fields.push(`${column} = ?`);
       values.push(transform(value));
+    }
+    if (teamLeaderChanged) {
+      fields.push('team_leader_user_id = ?');
+      values.push(teamLeaderUserId);
     }
     if (fields.length) {
       values.push(taskId);
@@ -418,6 +477,100 @@ router.patch('/:id/status', async (req, res) => {
     broadcastEvent('tasks.changed', { taskId, action: 'status_changed' });
     const [tasks] = await pool.execute(taskQuery('WHERE t.id = ?'), [taskId]);
     return res.json({ task: normalizeTask(tasks[0], req.user) });
+  } catch (error) {
+    await connection.rollback();
+    throw error;
+  } finally {
+    connection.release();
+  }
+});
+
+router.put('/:id/feedback/:userId', async (req, res) => {
+  const taskId = z.coerce.number().int().positive().parse(req.params.id);
+  const revieweeUserId = z.coerce.number().int().positive().parse(req.params.userId);
+  const input = feedbackSchema.parse(req.body);
+  const connection = await pool.getConnection();
+  let feedbackId;
+
+  try {
+    await connection.beginTransaction();
+    const [taskRows] = await connection.execute(
+      `SELECT t.title, t.team_leader_user_id AS teamLeaderUserId,
+        t.archived_at AS archivedAt
+       FROM tasks t WHERE t.id = ? FOR UPDATE`,
+      [taskId],
+    );
+    const task = taskRows[0];
+    if (!task) {
+      const error = new Error('Task not found.');
+      error.status = 404;
+      throw error;
+    }
+    if (task.archivedAt) {
+      const error = new Error('Restore the task before adding performance feedback.');
+      error.status = 400;
+      throw error;
+    }
+    if (req.user.role !== 'staff' || Number(task.teamLeaderUserId) !== Number(req.user.id)) {
+      const error = new Error('Only the Staff member assigned as Team Leader can give performance feedback.');
+      error.status = 403;
+      throw error;
+    }
+    if (Number(revieweeUserId) === Number(req.user.id)) {
+      const error = new Error('A Team Leader cannot review their own performance.');
+      error.status = 400;
+      throw error;
+    }
+    const [revieweeRows] = await connection.execute(
+      `SELECT u.id, u.name FROM task_assignees ta
+       JOIN users u ON u.id = ta.user_id
+       WHERE ta.task_id = ? AND ta.user_id = ? AND u.role = 'staff'`,
+      [taskId, revieweeUserId],
+    );
+    const reviewee = revieweeRows[0];
+    if (!reviewee) {
+      const error = new Error('Feedback can only be given to another Staff member assigned to this task.');
+      error.status = 400;
+      throw error;
+    }
+
+    const [result] = await connection.execute(
+      `INSERT INTO task_performance_feedback
+        (task_id, reviewer_user_id, reviewee_user_id, rating, comment)
+       VALUES (?, ?, ?, ?, ?)
+       ON DUPLICATE KEY UPDATE id = LAST_INSERT_ID(id), rating = VALUES(rating),
+         comment = VALUES(comment), updated_at = CURRENT_TIMESTAMP`,
+      [taskId, req.user.id, revieweeUserId, input.rating, input.comment],
+    );
+    feedbackId = result.insertId;
+    await logActivity(req.user.id, 'task.performance_feedback_added', {
+      taskId,
+      revieweeUserId,
+      rating: input.rating,
+    }, connection);
+    await createNotification({
+      userId: revieweeUserId,
+      type: 'task_performance_feedback',
+      title: 'New performance feedback',
+      message: task.title,
+      taskId,
+    }, connection);
+    await connection.commit();
+
+    broadcastEvent('tasks.changed', { taskId, action: 'performance_feedback_added' });
+    return res.json({
+      feedback: {
+        id: feedbackId,
+        taskId,
+        reviewerUserId: req.user.id,
+        revieweeUserId,
+        rating: input.rating,
+        comment: input.comment,
+        reviewerName: req.user.name,
+        revieweeName: reviewee.name,
+        updatedAt: new Date().toISOString(),
+      },
+    });
   } catch (error) {
     await connection.rollback();
     throw error;

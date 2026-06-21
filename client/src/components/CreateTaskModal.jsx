@@ -6,11 +6,18 @@ import AssigneePicker from './AssigneePicker.jsx';
 
 export default function CreateTaskModal({ users, onClose, onCreated }) {
   const { user } = useAuth();
-  const [form, setForm] = useState({ title: '', description: '', priority: 'medium', assignedUserIds: [], dueDate: '' });
+  const [form, setForm] = useState({ title: '', description: '', priority: 'medium', assignedUserIds: [], teamLeaderUserId: '', dueDate: '' });
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
   const team = users.filter((person) => person.is_active && (['manager', 'staff'].includes(person.role)
     || Number(person.id) === Number(user.id)));
+  const leaderCandidates = team.filter((person) => person.role === 'staff'
+    && form.assignedUserIds.map(Number).includes(Number(person.id)));
+
+  function setAssignees(assignedUserIds) {
+    const leaderStillAssigned = assignedUserIds.map(Number).includes(Number(form.teamLeaderUserId));
+    setForm({ ...form, assignedUserIds, teamLeaderUserId: leaderStillAssigned ? form.teamLeaderUserId : '' });
+  }
 
   async function submit(event) {
     event.preventDefault();
@@ -22,6 +29,7 @@ export default function CreateTaskModal({ users, onClose, onCreated }) {
         body: JSON.stringify({
           ...form,
           assignedUserIds: form.assignedUserIds.map(Number),
+          teamLeaderUserId: form.teamLeaderUserId ? Number(form.teamLeaderUserId) : null,
           dueDate: form.dueDate ? new Date(form.dueDate).toISOString() : null,
         }),
       });
@@ -43,7 +51,8 @@ export default function CreateTaskModal({ users, onClose, onCreated }) {
           <label>Priority<select value={form.priority} onChange={(event) => setForm({ ...form, priority: event.target.value })}><option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option><option value="urgent">Urgent</option></select></label>
           <label>Due date<input type="datetime-local" value={form.dueDate} onChange={(event) => setForm({ ...form, dueDate: event.target.value })} /></label>
         </div>
-        <AssigneePicker users={team} value={form.assignedUserIds} onChange={(assignedUserIds) => setForm({ ...form, assignedUserIds })} />
+        <AssigneePicker users={team} value={form.assignedUserIds} onChange={setAssignees} />
+        <label>Team Leader<select value={form.teamLeaderUserId} onChange={(event) => setForm({ ...form, teamLeaderUserId: event.target.value })}><option value="">No Team Leader</option>{leaderCandidates.map((person) => <option key={person.id} value={person.id}>{person.name}</option>)}</select><small className="field-help">Choose one of the assigned Staff members to lead this task and give performance feedback.</small></label>
         {error && <div className="form-error"><AlertTriangle size={16} />{error}</div>}
         <div className="modal-actions"><button type="button" className="secondary-button" onClick={onClose}>Cancel</button><button className="primary-button" disabled={saving}>{saving ? 'Creating…' : 'Create task'}<Plus size={17} /></button></div>
       </form>
