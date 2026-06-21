@@ -52,6 +52,7 @@ function buildFilters(type, rawQuery) {
 
   const clauses = [];
   const values = [];
+  clauses.push("t.approval_status = 'approved'");
   const assignedUserId = input.assignedUserId ? Number(input.assignedUserId) : null;
   const statusExpression = assignedUserId
     ? `CASE WHEN t.recurring_schedule_id IS NOT NULL THEN
@@ -148,12 +149,14 @@ async function getReport(type, rawQuery) {
         FROM task_assignees ta JOIN users assigned ON assigned.id = ta.user_id
         WHERE ta.task_id = t.id), 'Unassigned') AS assigneeName,
       creator.name AS creatorName, t.created_at AS createdAt, t.due_date AS dueDate,
+      approver.name AS approvedByName, t.approved_at AS approvedAt,
       ${completedAtExpression} AS completedAt, t.archived_at AS archivedAt,
       ROUND(CASE WHEN ${completedAtExpression} IS NOT NULL
         THEN TIMESTAMPDIFF(MINUTE, t.created_at, ${completedAtExpression}) / 60 END, 1) AS completionHours,
       (${statusExpression} <> 'completed' AND t.due_date < NOW()) AS isOverdue
      FROM tasks t
      JOIN users creator ON creator.id = t.created_by
+     LEFT JOIN users approver ON approver.id = t.approved_by
      WHERE ${where}
      ORDER BY t.due_date IS NULL, t.due_date ASC, FIELD(t.priority, 'urgent', 'high', 'medium', 'low')`,
     values,
@@ -213,7 +216,8 @@ function csvDate(value) {
 function reportCsv(report) {
   const headers = [
     'Task ID', 'Title', 'Description', 'Priority', 'Status', 'Assignees', 'Created By',
-    'Created At', 'Due Date', 'Completed At', 'Completion Hours', 'Overdue', 'Archived', 'Archived At',
+    'Created At', 'Due Date', 'Completed At', 'Completion Hours', 'Overdue',
+    'Approved By', 'Approved At', 'Archived', 'Archived At',
   ];
   const rows = report.tasks.map((task) => [
     task.id,
@@ -228,6 +232,8 @@ function reportCsv(report) {
     csvDate(task.completedAt),
     task.completionHours,
     task.isOverdue ? 'Yes' : 'No',
+    task.approvedByName || '',
+    csvDate(task.approvedAt),
     task.archivedAt ? 'Yes' : 'No',
     csvDate(task.archivedAt),
   ]);

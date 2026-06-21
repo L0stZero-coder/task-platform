@@ -33,8 +33,10 @@ export default function BoardPage() {
     if (!background) setLoading(true);
     setError('');
     try {
-      const requests = [api(`/tasks?archived=${canManage ? filters.archived : 'exclude'}`)];
-      if (canManage) requests.push(api('/users'));
+      const requests = [
+        api(`/tasks?archived=${canManage ? filters.archived : 'exclude'}`),
+        api(canManage ? '/users' : '/users/assignable'),
+      ];
       const [taskData, userData] = await Promise.all(requests);
       setTasks(taskData.tasks);
       if (userData) setUsers(userData.users);
@@ -91,7 +93,7 @@ export default function BoardPage() {
   return (
     <>
       <div className="page board-page">
-        <PageHeader eyebrow="Live workflow" title="Warehouse task board" description="Drag tasks between columns, or use Move to on mobile. Recurring tasks track each assignee separately." actions={<><label className="search"><Search size={17} /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search tasks" /></label><button className="icon-button bordered" onClick={load} title="Refresh"><RefreshCw size={18} /></button>{canManage && <button className="primary-button" onClick={() => setCreateOpen(true)}><Plus size={18} />New task</button>}</>} />
+        <PageHeader eyebrow="Live workflow" title="Warehouse task board" description="Drag tasks between columns, or use Move to on mobile. Recurring tasks track each assignee separately." actions={<><label className="search"><Search size={17} /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search tasks" /></label><button className="icon-button bordered" onClick={load} title="Refresh"><RefreshCw size={18} /></button><button className="primary-button" onClick={() => setCreateOpen(true)}><Plus size={18} />New task</button></>} />
         {error && <div className="notice"><AlertTriangle size={17} />{error}<button onClick={() => setError('')}><X size={16} /></button></div>}
         <section className="filter-bar"><div className="filter-label"><Filter size={15} />Filters{activeFilterCount > 0 && <b>{activeFilterCount}</b>}</div><label>Priority<select value={filters.priority} onChange={(event) => setFilters({ ...filters, priority: event.target.value })}><option value="">All</option><option value="urgent">Urgent</option><option value="high">High</option><option value="medium">Medium</option><option value="low">Low</option></select></label><label>Status<select value={filters.status} onChange={(event) => setFilters({ ...filters, status: event.target.value })}><option value="">All</option>{boardColumns.map((column) => <option key={column.id} value={column.id}>{column.title}</option>)}</select></label>{canManage && <label>Assignee<select value={filters.assignedUserId} onChange={(event) => setFilters({ ...filters, assignedUserId: event.target.value })}><option value="">All team</option>{users.filter((person) => ['manager', 'staff'].includes(person.role) || Number(person.id) === Number(user.id)).map((person) => <option key={person.id} value={person.id}>{person.name}</option>)}</select></label>}{canManage && <label>Archive<select value={filters.archived} onChange={(event) => setFilters({ ...filters, archived: event.target.value })}><option value="exclude">Active only</option><option value="only">Archived only</option><option value="include">All tasks</option></select></label>}<label className="check-filter"><input type="checkbox" checked={filters.overdue} onChange={(event) => setFilters({ ...filters, overdue: event.target.checked })} />Overdue only</label>{activeFilterCount > 0 && <button className="clear-filters" onClick={() => setFilters(initialFilters)}><RotateCcw size={13} />Reset</button>}</section>
         <div className="mobile-column-tabs">{boardColumns.map((column) => <button key={column.id} className={mobileColumn === column.id ? 'active' : ''} onClick={() => setMobileColumn(column.id)}><span style={{ background: column.accent }} />{column.title}<b>{filtered.filter((task) => task.status === column.id).length}</b></button>)}</div>

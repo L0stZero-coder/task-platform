@@ -1,4 +1,4 @@
-import { AlertTriangle, Archive, ArrowLeft, CalendarDays, CheckCircle2, Clock3, Edit3, MessageSquare, RefreshCw, Repeat2, RotateCcw, Save, Star, Trash2, UserCheck, UserRound, X } from 'lucide-react';
+import { AlertTriangle, Archive, ArrowLeft, CalendarDays, CheckCircle2, Clock3, Edit3, MessageSquare, RefreshCw, Repeat2, RotateCcw, Save, ShieldAlert, ShieldCheck, Star, Trash2, UserCheck, UserRound, X } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { api } from '../api.js';
@@ -29,6 +29,7 @@ function activityText(item) {
     'task.archived': 'archived this task',
     'task.restored': 'restored this task',
     'task.performance_feedback_added': 'added performance feedback',
+    'task.approved': 'approved this task for reporting',
   };
   if (item.action === 'task.status_changed') {
     const from = boardColumns.find((column) => column.id === details.from)?.title || details.from;
@@ -181,6 +182,17 @@ export default function TaskPage() {
     finally { setSaving(false); }
   }
 
+  async function approveTask() {
+    setSaving(true); setError('');
+    try {
+      const result = await api(`/tasks/${taskId}/approval`, { method: 'PATCH' });
+      setData((current) => ({ ...current, task: result.task }));
+      setNotice('Task approved and added to reports and CSV exports.');
+      await load();
+    } catch (requestError) { setError(requestError.message); }
+    finally { setSaving(false); }
+  }
+
   async function deleteTask() {
     if (!window.confirm('Permanently delete this task and all of its notes and status history?')) return;
     setSaving(true); setError('');
@@ -195,6 +207,7 @@ export default function TaskPage() {
 
   const { task, notes, activity, history, feedback = [] } = data;
   const archived = Boolean(task.archivedAt);
+  const pendingApproval = task.approvalStatus === 'pending';
   const overdue = task.dueDate && new Date(task.dueDate) < new Date() && task.status !== 'completed';
   const individualStatus = Boolean(task.recurringScheduleId);
   const personalRecurringStatus = individualStatus && task.assignedUserIds.includes(Number(user.id));
@@ -206,16 +219,17 @@ export default function TaskPage() {
   return (
     <div className="page task-detail-page">
       <Link className="back-link" to="/board"><ArrowLeft size={16} />Back to task board</Link>
-      <header className="task-detail-header"><div><div className="task-heading-meta"><span className={`priority ${task.priority}`}>{task.priority}</span><span>Task #{task.id}</span>{task.recurringScheduleId && <span className="recurring-badge"><Repeat2 size={11} />Recurring</span>}{archived && <span className="archived-badge"><Archive size={12} />Archived</span>}</div><h1>{task.title}</h1><p>Created by {task.creatorName} on {formatDate(task.createdAt)}.</p></div>{canManage && !archived && <button className="secondary-button" onClick={() => setEditing(!editing)}><Edit3 size={16} />{editing ? 'Cancel editing' : 'Edit task'}</button>}</header>
+      <header className="task-detail-header"><div><div className="task-heading-meta"><span className={`priority ${task.priority}`}>{task.priority}</span><span>Task #{task.id}</span>{pendingApproval && <span className="pending-badge"><ShieldAlert size={11} />Pending approval</span>}{task.recurringScheduleId && <span className="recurring-badge"><Repeat2 size={11} />Recurring</span>}{archived && <span className="archived-badge"><Archive size={12} />Archived</span>}</div><h1>{task.title}</h1><p>Created by {task.creatorName} on {formatDate(task.createdAt)}.</p></div>{canManage && !archived && <div className="task-header-actions">{pendingApproval && <button className="primary-button" disabled={saving} onClick={approveTask}><ShieldCheck size={16} />Approve task</button>}<button className="secondary-button" onClick={() => setEditing(!editing)}><Edit3 size={16} />{editing ? 'Cancel editing' : 'Edit task'}</button></div>}</header>
       {error && <div className="notice"><AlertTriangle size={17} />{error}<button onClick={() => setError('')}><X size={16} /></button></div>}
       {notice && <div className="notice success"><CheckCircle2 size={17} />{notice}<button onClick={() => setNotice('')}><X size={16} /></button></div>}
+      {pendingApproval && <div className="approval-banner"><ShieldAlert size={18} /><div><strong>Waiting for Manager or Admin approval</strong><span>The team can continue working. This task is excluded from performance reports and CSV exports until approved.</span></div></div>}
       {archived && <div className="archive-banner"><Archive size={18} /><div><strong>This task is archived</strong><span>Restore it to change status, edit details, or add notes.</span></div></div>}
       <div className="task-detail-grid">
         <main className="task-main-column">
           <section className="detail-card status-card"><div><span className="eyebrow">{individualStatus ? (personalRecurringStatus ? 'Your stage' : 'Overall stage') : 'Current stage'}</span><h2>{statusLabel(task.status)}</h2>{individualStatus && <p>{personalRecurringStatus ? 'Your teammates keep their own status.' : 'Changing this moves every assignee.'}</p>}</div><label>Status<select value={task.status} disabled={saving || archived} onChange={(event) => updateStatus(event.target.value)}>{boardColumns.map((column) => <option key={column.id} value={column.id}>{column.title}</option>)}</select></label></section>
           <section className="detail-card">
             <div className="section-heading"><div><span className="eyebrow">Task information</span><h2>Details</h2></div></div>
-            {editing ? <form className="task-edit-form" onSubmit={saveDetails}><label>Title<input value={editForm.title} onChange={(event) => setEditForm({ ...editForm, title: event.target.value })} required /></label><label>Description<textarea rows="5" value={editForm.description} onChange={(event) => setEditForm({ ...editForm, description: event.target.value })} /></label><div className="form-grid"><label>Priority<select value={editForm.priority} onChange={(event) => setEditForm({ ...editForm, priority: event.target.value })}><option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option><option value="urgent">Urgent</option></select></label><label>Due date<input type="datetime-local" value={editForm.dueDate} onChange={(event) => setEditForm({ ...editForm, dueDate: event.target.value })} /></label></div><AssigneePicker users={activeTeam} value={editForm.assignedUserIds} onChange={setEditAssignees} /><label>Team Leader<select value={editForm.teamLeaderUserId} onChange={(event) => setEditForm({ ...editForm, teamLeaderUserId: event.target.value })}><option value="">No Team Leader</option>{leaderCandidates.map((person) => <option key={person.id} value={person.id}>{person.name}</option>)}</select><small className="field-help">The Team Leader must be an assigned Staff member.</small></label><button className="primary-button" disabled={saving}><Save size={16} />{saving ? 'Saving…' : 'Save task'}</button></form> : <><p className="task-description">{task.description || 'No description has been added.'}</p><div className="detail-facts"><div><UserRound size={17} /><span>Assigned team<strong>{task.assigneeName || 'Unassigned'}</strong></span></div><div><UserCheck size={17} /><span>Team Leader<strong>{task.teamLeaderName || 'Not assigned'}</strong></span></div><div className={overdue ? 'overdue' : ''}><CalendarDays size={17} /><span>Due date<strong>{formatDate(task.dueDate, true)}</strong></span></div><div><Clock3 size={17} /><span>Last updated<strong>{formatDate(task.updatedAt, true)}</strong></span></div>{task.scheduledFor && <div><Repeat2 size={17} /><span>Scheduled for<strong>{formatDate(task.scheduledFor, true)}</strong></span></div>}</div>{individualStatus && task.assignees.length > 0 && <div className="assignee-progress"><span className="eyebrow">Individual progress</span>{task.assignees.map((assignee) => <div key={assignee.id}><strong>{assignee.name}</strong><em className={`member-status ${assignee.status}`}>{statusLabel(assignee.status)}</em></div>)}</div>}</>}
+            {editing ? <form className="task-edit-form" onSubmit={saveDetails}><label>Title<input value={editForm.title} onChange={(event) => setEditForm({ ...editForm, title: event.target.value })} required /></label><label>Description<textarea rows="5" value={editForm.description} onChange={(event) => setEditForm({ ...editForm, description: event.target.value })} /></label><div className="form-grid"><label>Priority<select value={editForm.priority} onChange={(event) => setEditForm({ ...editForm, priority: event.target.value })}><option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option><option value="urgent">Urgent</option></select></label><label>Due date<input type="datetime-local" value={editForm.dueDate} onChange={(event) => setEditForm({ ...editForm, dueDate: event.target.value })} /></label></div><AssigneePicker users={activeTeam} value={editForm.assignedUserIds} onChange={setEditAssignees} /><label>Team Leader<select value={editForm.teamLeaderUserId} onChange={(event) => setEditForm({ ...editForm, teamLeaderUserId: event.target.value })}><option value="">No Team Leader</option>{leaderCandidates.map((person) => <option key={person.id} value={person.id}>{person.name}</option>)}</select><small className="field-help">The Team Leader must be an assigned Staff member.</small></label><button className="primary-button" disabled={saving}><Save size={16} />{saving ? 'Saving…' : 'Save task'}</button></form> : <><p className="task-description">{task.description || 'No description has been added.'}</p><div className="detail-facts"><div><UserRound size={17} /><span>Assigned team<strong>{task.assigneeName || 'Unassigned'}</strong></span></div><div><UserCheck size={17} /><span>Team Leader<strong>{task.teamLeaderName || 'Not assigned'}</strong></span></div><div className={overdue ? 'overdue' : ''}><CalendarDays size={17} /><span>Due date<strong>{formatDate(task.dueDate, true)}</strong></span></div><div><Clock3 size={17} /><span>Last updated<strong>{formatDate(task.updatedAt, true)}</strong></span></div>{task.approvalStatus === 'approved' && <div><ShieldCheck size={17} /><span>Approved by<strong>{task.approvedByName || 'System'} · {formatDate(task.approvedAt, true)}</strong></span></div>}{task.scheduledFor && <div><Repeat2 size={17} /><span>Scheduled for<strong>{formatDate(task.scheduledFor, true)}</strong></span></div>}</div>{individualStatus && task.assignees.length > 0 && <div className="assignee-progress"><span className="eyebrow">Individual progress</span>{task.assignees.map((assignee) => <div key={assignee.id}><strong>{assignee.name}</strong><em className={`member-status ${assignee.status}`}>{statusLabel(assignee.status)}</em></div>)}</div>}</>}
           </section>
           {(task.teamLeaderUserId || feedback.length > 0) && <section className="detail-card feedback-card">
             <div className="section-heading"><div><span className="eyebrow">Team Leader review</span><h2>Performance feedback <small>{feedback.length}</small></h2></div><Star size={19} /></div>

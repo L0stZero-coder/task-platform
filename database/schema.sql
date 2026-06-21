@@ -23,6 +23,7 @@ CREATE TABLE IF NOT EXISTS tasks (
   description TEXT NULL,
   priority ENUM('low', 'medium', 'high', 'urgent') NOT NULL DEFAULT 'medium',
   status ENUM('todo', 'in_progress', 'waiting', 'completed') NOT NULL DEFAULT 'todo',
+  approval_status ENUM('pending', 'approved') NOT NULL DEFAULT 'approved',
   assigned_user_id BIGINT UNSIGNED NULL,
   team_leader_user_id BIGINT UNSIGNED NULL,
   created_by BIGINT UNSIGNED NOT NULL,
@@ -30,6 +31,8 @@ CREATE TABLE IF NOT EXISTS tasks (
   completed_at DATETIME NULL,
   archived_at DATETIME NULL,
   archived_by BIGINT UNSIGNED NULL,
+  approved_by BIGINT UNSIGNED NULL,
+  approved_at DATETIME NULL,
   created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
   updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   PRIMARY KEY (id),
@@ -38,10 +41,13 @@ CREATE TABLE IF NOT EXISTS tasks (
   KEY idx_tasks_team_leader (team_leader_user_id),
   KEY idx_tasks_due_date (due_date),
   KEY idx_tasks_archived_at (archived_at),
+  KEY idx_tasks_approval_status (approval_status),
+  KEY idx_tasks_approved_by (approved_by),
   CONSTRAINT fk_tasks_assigned_user FOREIGN KEY (assigned_user_id) REFERENCES users(id) ON DELETE SET NULL,
   CONSTRAINT fk_tasks_team_leader FOREIGN KEY (team_leader_user_id) REFERENCES users(id) ON DELETE SET NULL,
   CONSTRAINT fk_tasks_created_by FOREIGN KEY (created_by) REFERENCES users(id) ON DELETE RESTRICT,
-  CONSTRAINT fk_tasks_archived_by FOREIGN KEY (archived_by) REFERENCES users(id) ON DELETE SET NULL
+  CONSTRAINT fk_tasks_archived_by FOREIGN KEY (archived_by) REFERENCES users(id) ON DELETE SET NULL,
+  CONSTRAINT fk_tasks_approved_by FOREIGN KEY (approved_by) REFERENCES users(id) ON DELETE SET NULL
 );
 
 CREATE TABLE IF NOT EXISTS recurring_task_schedules (

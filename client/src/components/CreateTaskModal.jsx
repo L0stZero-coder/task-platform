@@ -6,11 +6,19 @@ import AssigneePicker from './AssigneePicker.jsx';
 
 export default function CreateTaskModal({ users, onClose, onCreated }) {
   const { user } = useAuth();
-  const [form, setForm] = useState({ title: '', description: '', priority: 'medium', assignedUserIds: [], teamLeaderUserId: '', dueDate: '' });
+  const [form, setForm] = useState({
+    title: '',
+    description: '',
+    priority: 'medium',
+    assignedUserIds: user.role === 'staff' ? [Number(user.id)] : [],
+    teamLeaderUserId: '',
+    dueDate: '',
+  });
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
-  const team = users.filter((person) => person.is_active && (['manager', 'staff'].includes(person.role)
-    || Number(person.id) === Number(user.id)));
+  const team = users.filter((person) => person.is_active && (user.role === 'staff'
+    ? person.role === 'staff'
+    : (['manager', 'staff'].includes(person.role) || Number(person.id) === Number(user.id))));
   const leaderCandidates = team.filter((person) => person.role === 'staff'
     && form.assignedUserIds.map(Number).includes(Number(person.id)));
 
@@ -53,6 +61,7 @@ export default function CreateTaskModal({ users, onClose, onCreated }) {
         </div>
         <AssigneePicker users={team} value={form.assignedUserIds} onChange={setAssignees} />
         <label>Team Leader<select value={form.teamLeaderUserId} onChange={(event) => setForm({ ...form, teamLeaderUserId: event.target.value })}><option value="">No Team Leader</option>{leaderCandidates.map((person) => <option key={person.id} value={person.id}>{person.name}</option>)}</select><small className="field-help">Choose one of the assigned Staff members to lead this task and give performance feedback.</small></label>
+        {user.role === 'staff' && <div className="approval-help"><strong>Manager approval required</strong><span>You can start this task immediately. It will enter reports and CSV exports after approval.</span></div>}
         {error && <div className="form-error"><AlertTriangle size={16} />{error}</div>}
         <div className="modal-actions"><button type="button" className="secondary-button" onClick={onClose}>Cancel</button><button className="primary-button" disabled={saving}>{saving ? 'Creating…' : 'Create task'}<Plus size={17} /></button></div>
       </form>

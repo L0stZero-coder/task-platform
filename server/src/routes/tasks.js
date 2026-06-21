@@ -56,11 +56,15 @@ async function validateAssignees(assignedUserIds, actor) {
     uniqueIds,
   );
   const eligibleIds = rows
-    .filter((user) => user.isActive && (['manager', 'staff'].includes(user.role)
-      || (actor.role === 'admin' && user.role === 'admin' && Number(user.id) === Number(actor.id))))
+    .filter((user) => user.isActive && (actor.role === 'staff'
+      ? user.role === 'staff'
+      : (['manager', 'staff'].includes(user.role)
+        || (actor.role === 'admin' && user.role === 'admin' && Number(user.id) === Number(actor.id)))))
     .map((user) => Number(user.id));
   if (eligibleIds.length !== uniqueIds.length) {
-    const error = new Error('Tasks can be assigned to active Managers, Staff, or your own Admin account.');
+    const error = new Error(actor.role === 'staff'
+      ? 'Staff-created tasks can only be assigned to active Staff accounts.'
+      : 'Tasks can be assigned to active Managers, Staff, or your own Admin account.');
     error.status = 400;
     throw error;
   }
@@ -140,16 +144,19 @@ function normalizeTask(task, user) {
     assignedUserId: assignees[0]?.id || null,
     assigneeName: assignees.map((assignee) => assignee.name).join(', ') || null,
     teamLeaderUserId: task.teamLeaderUserId ? Number(task.teamLeaderUserId) : null,
+    approvedBy: task.approvedBy ? Number(task.approvedBy) : null,
   };
 }
 
 function taskQuery(whereClause = '') {
   return `
     SELECT t.id, t.title, t.description, t.priority, t.status,
+      t.approval_status AS approvalStatus,
       t.created_by AS createdBy,
       t.team_leader_user_id AS teamLeaderUserId,
       t.due_date AS dueDate, t.completed_at AS completedAt,
       t.archived_at AS archivedAt, t.archived_by AS archivedBy,
+      t.approved_by AS approvedBy, t.approved_at AS approvedAt,
       t.recurring_schedule_id AS recurringScheduleId, t.scheduled_for AS scheduledFor,
       t.created_at AS createdAt, t.updated_at AS updatedAt,
       COALESCE((SELECT JSON_ARRAYAGG(JSON_OBJECT(
@@ -160,10 +167,12 @@ function taskQuery(whereClause = '') {
         WHERE ta.task_id = t.id), JSON_ARRAY()) AS assignees,
       creator.name AS creatorName,
       team_leader.name AS teamLeaderName,
+      approver.name AS approvedByName,
       archiver.name AS archiverName
     FROM tasks t
     JOIN users creator ON creator.id = t.created_by
     LEFT JOIN users team_leader ON team_leader.id = t.team_leader_user_id
+    LEFT JOIN users approver ON approver.id = t.approved_by
     LEFT JOIN users archiver ON archiver.id = t.archived_by
     ${whereClause}
     ORDER BY FIELD(t.priority, 'urgent', 'high', 'medium', 'low'), t.due_date IS NULL, t.due_date ASC, t.created_at DESC
@@ -177,8 +186,9 @@ function assertTaskAccess(task, user) {
     throw error;
   }
   const assigned = task.isAssigned ?? task.assignedUserIds?.includes(Number(user.id));
-  if (user.role === 'staff' && (!assigned || task.archivedAt)) {
-    const error = new Error('You can only access active tasks assigned to you.');
+  const created = Number(task.createdBy) === Number(user.id);
+  if (user.role === 'staff' && ((!assigned && !created) || task.archivedAt)) {
+    const error = new Error('You can only access active tasks assigned to you or created by you.');
     error.status = 403;
     throw error;
   }
@@ -190,8 +200,8 @@ router.get('/', async (req, res) => {
   const values = [];
 
   if (req.user.role === 'staff') {
-    clauses.push('EXISTS (SELECT 1 FROM task_assignees access_ta WHERE access_ta.task_id = t.id AND access_ta.user_id = ?)', 't.archived_at IS NULL');
-    values.push(req.user.id);
+    clauses.push('(t.created_by = ? OR EXISTS (SELECT 1 FROM task_assignees access_ta WHERE access_ta.task_id = t.id AND access_ta.user_id = ?))', 't.archived_at IS NULL');
+    values.push(req.user.id, req.user.id);
   } else if (filters.archived === 'only') {
     clauses.push('t.archived_at IS NOT NULL');
   } else if (filters.archived === 'exclude') {
@@ -272,23 +282,42 @@ router.get('/:id', async (req, res) => {
   res.json({ task, notes, history, activity, feedback });
 });
 
-router.post('/', allowRoles('admin', 'manager'), async (req, res) => {
+router.post('/', async (req, res) => {
   const input = taskSchema.parse(req.body);
   const assignedUserIds = await validateAssignees(input.assignedUserIds, req.user);
   const teamLeaderUserId = await validateTeamLeader(input.teamLeaderUserId, assignedUserIds);
+  const approvalStatus = req.user.role === 'staff' ? 'pending' : 'approved';
+  const approvedBy = approvalStatus === 'approved' ? req.user.id : null;
+  const approvedAt = approvalStatus === 'approved' ? new Date() : null;
   const connection = await pool.getConnection();
   let taskId;
   try {
     await connection.beginTransaction();
     const [result] = await connection.execute(
-      `INSERT INTO tasks (title, description, priority, assigned_user_id, team_leader_user_id, created_by, due_date)
-       VALUES (?, ?, ?, ?, ?, ?, ?)`,
-      [input.title, input.description || null, input.priority, assignedUserIds[0] || null,
-        teamLeaderUserId, req.user.id, input.dueDate ? new Date(input.dueDate) : null],
+      `INSERT INTO tasks (title, description, priority, approval_status, assigned_user_id,
+        team_leader_user_id, created_by, due_date, approved_by, approved_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [input.title, input.description || null, input.priority, approvalStatus,
+        assignedUserIds[0] || null, teamLeaderUserId, req.user.id,
+        input.dueDate ? new Date(input.dueDate) : null, approvedBy, approvedAt],
     );
     taskId = result.insertId;
     await setTaskAssignees(connection, taskId, assignedUserIds, req.user.id);
     await notifyAssignments({ id: taskId, title: input.title, assignedUserIds }, connection);
+    if (approvalStatus === 'pending') {
+      const [approvers] = await connection.execute(
+        "SELECT id FROM users WHERE role IN ('admin', 'manager') AND is_active = TRUE",
+      );
+      for (const approver of approvers) {
+        await createNotification({
+          userId: approver.id,
+          type: 'task_approval_required',
+          title: 'Task approval required',
+          message: `${req.user.name}: ${input.title}`,
+          taskId,
+        }, connection);
+      }
+    }
     await logActivity(req.user.id, 'task.created', { taskId }, connection);
     await connection.commit();
   } catch (error) {
@@ -483,6 +512,56 @@ router.patch('/:id/status', async (req, res) => {
   } finally {
     connection.release();
   }
+});
+
+router.patch('/:id/approval', allowRoles('admin', 'manager'), async (req, res) => {
+  const taskId = z.coerce.number().int().positive().parse(req.params.id);
+  const connection = await pool.getConnection();
+
+  try {
+    await connection.beginTransaction();
+    const [rows] = await connection.execute(
+      `SELECT id, title, created_by AS createdBy, approval_status AS approvalStatus,
+        archived_at AS archivedAt FROM tasks WHERE id = ? FOR UPDATE`,
+      [taskId],
+    );
+    const task = rows[0];
+    if (!task) {
+      const error = new Error('Task not found.');
+      error.status = 404;
+      throw error;
+    }
+    if (task.archivedAt) {
+      const error = new Error('Restore the task before approving it.');
+      error.status = 400;
+      throw error;
+    }
+    if (task.approvalStatus !== 'approved') {
+      await connection.execute(
+        `UPDATE tasks SET approval_status = 'approved', approved_by = ?, approved_at = NOW()
+         WHERE id = ?`,
+        [req.user.id, taskId],
+      );
+      await createNotification({
+        userId: task.createdBy,
+        type: 'task_approved',
+        title: 'Task approved',
+        message: task.title,
+        taskId,
+      }, connection);
+      await logActivity(req.user.id, 'task.approved', { taskId }, connection);
+    }
+    await connection.commit();
+  } catch (error) {
+    await connection.rollback();
+    throw error;
+  } finally {
+    connection.release();
+  }
+
+  broadcastEvent('tasks.changed', { taskId, action: 'approved' });
+  const [tasks] = await pool.execute(taskQuery('WHERE t.id = ?'), [taskId]);
+  return res.json({ task: normalizeTask(tasks[0], req.user) });
 });
 
 router.put('/:id/feedback/:userId', async (req, res) => {

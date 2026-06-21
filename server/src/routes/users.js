@@ -58,6 +58,15 @@ router.get('/', allowRoles('admin', 'manager'), async (req, res) => {
   res.json({ users: users.map(userResponse) });
 });
 
+router.get('/assignable', async (req, res) => {
+  const roleClause = req.user.role === 'staff' ? "role = 'staff'" : "role IN ('manager', 'staff')";
+  const [users] = await pool.execute(
+    `SELECT id, name, role, is_active FROM users
+     WHERE ${roleClause} AND is_active = TRUE ORDER BY name ASC`,
+  );
+  res.json({ users: users.map((user) => ({ ...user, is_active: Number(user.is_active) })) });
+});
+
 router.post('/', allowRoles('admin'), async (req, res) => {
   const input = createUserSchema.parse(req.body);
   const passwordHash = await bcrypt.hash(input.password, 12);
