@@ -737,11 +737,26 @@ router.post('/:id/notes', async (req, res) => {
   });
 });
 
-router.delete('/:id', allowRoles('admin'), async (req, res) => {
+router.delete('/:id', allowRoles('admin', 'manager'), async (req, res) => {
   const taskId = z.coerce.number().int().positive().parse(req.params.id);
-  const [result] = await pool.execute('DELETE FROM tasks WHERE id = ?', [taskId]);
-  if (!result.affectedRows) return res.status(404).json({ message: 'Task not found.' });
-  await logActivity(req.user.id, 'task.deleted', { taskId });
+  const connection = await pool.getConnection();
+  try {
+    await connection.beginTransaction();
+    await connection.execute('DELETE FROM notifications WHERE task_id = ?', [taskId]);
+    const [result] = await connection.execute('DELETE FROM tasks WHERE id = ?', [taskId]);
+    if (!result.affectedRows) {
+      const error = new Error('Task not found.');
+      error.status = 404;
+      throw error;
+    }
+    await logActivity(req.user.id, 'task.deleted', { taskId }, connection);
+    await connection.commit();
+  } catch (error) {
+    await connection.rollback();
+    throw error;
+  } finally {
+    connection.release();
+  }
   broadcastEvent('tasks.changed', { taskId, action: 'deleted' });
   return res.status(204).send();
 });
