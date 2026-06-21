@@ -87,8 +87,11 @@ CREATE TABLE IF NOT EXISTS task_assignees (
   user_id BIGINT UNSIGNED NOT NULL,
   assigned_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
   assigned_by BIGINT UNSIGNED NOT NULL,
+  status ENUM('todo', 'in_progress', 'waiting', 'completed') NOT NULL DEFAULT 'todo',
+  completed_at DATETIME NULL,
   PRIMARY KEY (task_id, user_id),
   KEY idx_task_assignees_user (user_id),
+  KEY idx_task_assignees_user_status (user_id, status),
   CONSTRAINT fk_task_assignees_task FOREIGN KEY (task_id) REFERENCES tasks(id) ON DELETE CASCADE,
   CONSTRAINT fk_task_assignees_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
   CONSTRAINT fk_task_assignees_actor FOREIGN KEY (assigned_by) REFERENCES users(id) ON DELETE RESTRICT

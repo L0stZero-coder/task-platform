@@ -5,6 +5,7 @@ import { pool } from '../config/database.js';
 import { allowRoles } from '../middleware/auth.js';
 import { logActivity } from '../utils/activity.js';
 import { broadcastEvent } from '../utils/events.js';
+import { recalculateTaskStatus } from '../utils/taskStatus.js';
 
 const router = Router();
 const roles = ['admin', 'manager', 'staff'];
@@ -114,6 +115,12 @@ router.patch('/:id', allowRoles('admin'), async (req, res) => {
     );
     if (!nextActive || nextRole !== 'staff') {
       assignmentsChanged = true;
+      const [affectedTasks] = await connection.execute(
+        `SELECT ta.task_id AS taskId FROM task_assignees ta
+         JOIN tasks t ON t.id = ta.task_id
+         WHERE ta.user_id = ? AND t.status <> 'completed' AND t.recurring_schedule_id IS NOT NULL`,
+        [userId],
+      );
       await connection.execute(
         `DELETE ta FROM task_assignees ta
          JOIN tasks t ON t.id = ta.task_id
@@ -132,6 +139,7 @@ router.patch('/:id', allowRoles('admin'), async (req, res) => {
         'UPDATE recurring_task_schedules SET assigned_user_id = NULL WHERE assigned_user_id = ?',
         [userId],
       );
+      for (const task of affectedTasks) await recalculateTaskStatus(connection, task.taskId);
     }
     await logActivity(req.user.id, 'user.updated', {
       userId,

@@ -52,22 +52,35 @@ function buildFilters(type, rawQuery) {
 
   const clauses = [];
   const values = [];
+  const assignedUserId = input.assignedUserId ? Number(input.assignedUserId) : null;
+  const statusExpression = assignedUserId
+    ? `CASE WHEN t.recurring_schedule_id IS NOT NULL THEN
+        (SELECT report_status.status FROM task_assignees report_status WHERE report_status.task_id = t.id AND report_status.user_id = ${assignedUserId} LIMIT 1)
+       ELSE t.status END`
+    : 't.status';
+  const completedAtExpression = assignedUserId
+    ? `CASE WHEN t.recurring_schedule_id IS NOT NULL THEN
+        (SELECT report_status.completed_at FROM task_assignees report_status WHERE report_status.task_id = t.id AND report_status.user_id = ${assignedUserId} LIMIT 1)
+       ELSE t.completed_at END`
+    : 't.completed_at';
   const dateColumn = type === 'overdue' ? 't.due_date' : 't.created_at';
   clauses.push(`${dateColumn} >= ?`, `${dateColumn} < DATE_ADD(?, INTERVAL 1 DAY)`);
   values.push(`${from} 00:00:00`, `${to} 00:00:00`);
 
-  if (type === 'overdue') clauses.push("t.due_date < NOW()", "t.status <> 'completed'");
+  if (type === 'overdue') clauses.push('t.due_date < NOW()', `${statusExpression} <> 'completed'`);
   if (input.includeArchived === 'false') clauses.push('t.archived_at IS NULL');
   if (input.assignedUserId) {
     clauses.push('EXISTS (SELECT 1 FROM task_assignees report_ta WHERE report_ta.task_id = t.id AND report_ta.user_id = ?)');
     values.push(input.assignedUserId);
   }
-  if (input.status) { clauses.push('t.status = ?'); values.push(input.status); }
+  if (input.status) { clauses.push(`${statusExpression} = ?`); values.push(input.status); }
   if (input.priority) { clauses.push('t.priority = ?'); values.push(input.priority); }
 
   return {
     where: clauses.join(' AND '),
     values,
+    statusExpression,
+    completedAtExpression,
     filters: {
       from,
       to,
@@ -84,15 +97,15 @@ function number(value) {
 }
 
 async function getReport(type, rawQuery) {
-  const { where, values, filters } = buildFilters(type, rawQuery);
+  const { where, values, filters, statusExpression, completedAtExpression } = buildFilters(type, rawQuery);
   const [summaryRows] = await pool.execute(
     `SELECT COUNT(*) AS total,
-      SUM(t.status = 'completed') AS completed,
-      SUM(t.status <> 'completed') AS openTasks,
-      SUM(t.status <> 'completed' AND t.due_date < NOW()) AS overdue,
+      SUM(${statusExpression} = 'completed') AS completed,
+      SUM(${statusExpression} <> 'completed') AS openTasks,
+      SUM(${statusExpression} <> 'completed' AND t.due_date < NOW()) AS overdue,
       SUM(t.archived_at IS NOT NULL) AS archived,
-      ROUND(AVG(CASE WHEN t.completed_at IS NOT NULL
-        THEN TIMESTAMPDIFF(MINUTE, t.created_at, t.completed_at) / 60 END), 1) AS avgCompletionHours
+      ROUND(AVG(CASE WHEN ${completedAtExpression} IS NOT NULL
+        THEN TIMESTAMPDIFF(MINUTE, t.created_at, ${completedAtExpression}) / 60 END), 1) AS avgCompletionHours
      FROM tasks t WHERE ${where}`,
     values,
   );
@@ -110,8 +123,10 @@ async function getReport(type, rawQuery) {
   };
 
   const [statusRows] = await pool.execute(
-    `SELECT t.status AS label, COUNT(*) AS total FROM tasks t
-     WHERE ${where} GROUP BY t.status ORDER BY FIELD(t.status, 'todo', 'in_progress', 'waiting', 'completed')`,
+    `SELECT status_data.label, COUNT(*) AS total
+     FROM (SELECT ${statusExpression} AS label FROM tasks t WHERE ${where}) status_data
+     GROUP BY status_data.label
+     ORDER BY FIELD(status_data.label, 'todo', 'in_progress', 'waiting', 'completed')`,
     values,
   );
   const [priorityRows] = await pool.execute(
@@ -122,21 +137,21 @@ async function getReport(type, rawQuery) {
   const trendColumn = type === 'overdue' ? 't.due_date' : 't.created_at';
   const [trendRows] = await pool.execute(
     `SELECT DATE(${trendColumn}) AS day, COUNT(*) AS total,
-      SUM(t.status = 'completed') AS completed,
-      SUM(t.status <> 'completed' AND t.due_date < NOW()) AS overdue
+      SUM(${statusExpression} = 'completed') AS completed,
+      SUM(${statusExpression} <> 'completed' AND t.due_date < NOW()) AS overdue
      FROM tasks t WHERE ${where} GROUP BY DATE(${trendColumn}) ORDER BY day ASC`,
     values,
   );
   const [taskRows] = await pool.execute(
-    `SELECT t.id, t.title, t.description, t.priority, t.status,
+    `SELECT t.id, t.title, t.description, t.priority, ${statusExpression} AS status,
       COALESCE((SELECT GROUP_CONCAT(assigned.name ORDER BY assigned.name SEPARATOR ', ')
         FROM task_assignees ta JOIN users assigned ON assigned.id = ta.user_id
         WHERE ta.task_id = t.id), 'Unassigned') AS assigneeName,
       creator.name AS creatorName, t.created_at AS createdAt, t.due_date AS dueDate,
-      t.completed_at AS completedAt, t.archived_at AS archivedAt,
-      ROUND(CASE WHEN t.completed_at IS NOT NULL
-        THEN TIMESTAMPDIFF(MINUTE, t.created_at, t.completed_at) / 60 END, 1) AS completionHours,
-      (t.status <> 'completed' AND t.due_date < NOW()) AS isOverdue
+      ${completedAtExpression} AS completedAt, t.archived_at AS archivedAt,
+      ROUND(CASE WHEN ${completedAtExpression} IS NOT NULL
+        THEN TIMESTAMPDIFF(MINUTE, t.created_at, ${completedAtExpression}) / 60 END, 1) AS completionHours,
+      (${statusExpression} <> 'completed' AND t.due_date < NOW()) AS isOverdue
      FROM tasks t
      JOIN users creator ON creator.id = t.created_by
      WHERE ${where}
@@ -146,15 +161,17 @@ async function getReport(type, rawQuery) {
   const [staffRows] = await pool.execute(
     `SELECT u.id AS userId, u.name AS userName, u.is_active AS isActive,
       COUNT(filtered.id) AS assignedTasks,
-      SUM(filtered.status <> 'completed') AS openTasks,
-      SUM(filtered.status = 'completed') AS completedTasks,
-      SUM(filtered.status <> 'completed' AND filtered.due_date < NOW()) AS overdueTasks,
-      ROUND(AVG(CASE WHEN filtered.completed_at IS NOT NULL
-        THEN TIMESTAMPDIFF(MINUTE, filtered.created_at, filtered.completed_at) / 60 END), 1) AS avgCompletionHours
+      SUM(filtered.id IS NOT NULL AND (CASE WHEN filtered.recurring_schedule_id IS NOT NULL THEN ta.status ELSE filtered.status END) <> 'completed') AS openTasks,
+      SUM(filtered.id IS NOT NULL AND (CASE WHEN filtered.recurring_schedule_id IS NOT NULL THEN ta.status ELSE filtered.status END) = 'completed') AS completedTasks,
+      SUM(filtered.id IS NOT NULL AND (CASE WHEN filtered.recurring_schedule_id IS NOT NULL THEN ta.status ELSE filtered.status END) <> 'completed' AND filtered.due_date < NOW()) AS overdueTasks,
+      ROUND(AVG(CASE WHEN filtered.id IS NOT NULL
+        AND (CASE WHEN filtered.recurring_schedule_id IS NOT NULL THEN ta.completed_at ELSE filtered.completed_at END) IS NOT NULL
+        THEN TIMESTAMPDIFF(MINUTE, filtered.created_at,
+          CASE WHEN filtered.recurring_schedule_id IS NOT NULL THEN ta.completed_at ELSE filtered.completed_at END) / 60 END), 1) AS avgCompletionHours
      FROM users u
      LEFT JOIN task_assignees ta ON ta.user_id = u.id
      LEFT JOIN (SELECT t.* FROM tasks t WHERE ${where}) filtered ON filtered.id = ta.task_id
-     WHERE u.role = 'staff'
+     WHERE u.role = 'staff' ${filters.assignedUserId ? `AND u.id = ${Number(filters.assignedUserId)}` : ''}
      GROUP BY u.id, u.name, u.is_active
      ORDER BY completedTasks DESC, overdueTasks ASC, u.name ASC`,
     values,

@@ -104,7 +104,9 @@ async function generateDeadlineNotifications(connection) {
      SELECT ta.user_id, 'task_due_soon', 'Task due soon', t.title, t.id,
        CONCAT('task:', t.id, ':user:', ta.user_id, ':due-soon:', DATE_FORMAT(t.due_date, '%Y%m%d%H%i'))
      FROM tasks t JOIN task_assignees ta ON ta.task_id = t.id
-     WHERE t.archived_at IS NULL AND t.status <> 'completed'
+     WHERE t.archived_at IS NULL
+       AND ((t.recurring_schedule_id IS NOT NULL AND ta.status <> 'completed')
+         OR (t.recurring_schedule_id IS NULL AND t.status <> 'completed'))
        AND t.due_date > NOW() AND t.due_date <= DATE_ADD(NOW(), INTERVAL 24 HOUR)
      ON DUPLICATE KEY UPDATE dedupe_key = VALUES(dedupe_key)`,
   );
@@ -113,7 +115,9 @@ async function generateDeadlineNotifications(connection) {
      SELECT ta.user_id, 'task_overdue', 'Task overdue', t.title, t.id,
        CONCAT('task:', t.id, ':user:', ta.user_id, ':overdue:', DATE_FORMAT(t.due_date, '%Y%m%d%H%i'))
      FROM tasks t JOIN task_assignees ta ON ta.task_id = t.id
-     WHERE t.archived_at IS NULL AND t.status <> 'completed'
+     WHERE t.archived_at IS NULL
+       AND ((t.recurring_schedule_id IS NOT NULL AND ta.status <> 'completed')
+         OR (t.recurring_schedule_id IS NULL AND t.status <> 'completed'))
        AND t.due_date < NOW()
      ON DUPLICATE KEY UPDATE dedupe_key = VALUES(dedupe_key)`,
   );

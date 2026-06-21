@@ -5,6 +5,7 @@ import { allowRoles } from '../middleware/auth.js';
 import { logActivity } from '../utils/activity.js';
 import { broadcastEvent } from '../utils/events.js';
 import { createNotification, notifyAssignments } from '../utils/notifications.js';
+import { recalculateTaskStatus } from '../utils/taskStatus.js';
 
 const router = Router();
 const statuses = ['todo', 'in_progress', 'waiting', 'completed'];
@@ -57,28 +58,53 @@ async function validateAssignees(assignedUserIds) {
 }
 
 async function setTaskAssignees(connection, taskId, userIds, assignedBy) {
-  await connection.execute('DELETE FROM task_assignees WHERE task_id = ?', [taskId]);
+  const [taskRows] = await connection.execute(
+    'SELECT status, completed_at AS completedAt, recurring_schedule_id AS recurringScheduleId FROM tasks WHERE id = ?',
+    [taskId],
+  );
+  const task = taskRows[0];
   if (userIds.length) {
-    const placeholders = userIds.map(() => '(?, ?, ?)').join(', ');
-    const values = userIds.flatMap((userId) => [taskId, userId, assignedBy]);
+    const placeholders = userIds.map(() => '?').join(', ');
     await connection.execute(
-      `INSERT INTO task_assignees (task_id, user_id, assigned_by) VALUES ${placeholders}`,
+      `DELETE FROM task_assignees WHERE task_id = ? AND user_id NOT IN (${placeholders})`,
+      [taskId, ...userIds],
+    );
+  } else {
+    await connection.execute('DELETE FROM task_assignees WHERE task_id = ?', [taskId]);
+  }
+  if (userIds.length) {
+    const placeholders = userIds.map(() => '(?, ?, ?, ?, ?)').join(', ');
+    const initialStatus = task.recurringScheduleId ? 'todo' : task.status;
+    const initialCompletedAt = initialStatus === 'completed' ? task.completedAt : null;
+    const values = userIds.flatMap((userId) => [taskId, userId, assignedBy, initialStatus, initialCompletedAt]);
+    await connection.execute(
+      `INSERT IGNORE INTO task_assignees (task_id, user_id, assigned_by, status, completed_at) VALUES ${placeholders}`,
       values,
     );
   }
   await connection.execute('UPDATE tasks SET assigned_user_id = ? WHERE id = ?', [userIds[0] || null, taskId]);
+  if (task.recurringScheduleId) await recalculateTaskStatus(connection, taskId);
 }
 
-function normalizeTask(task) {
+function normalizeTask(task, user) {
   let assignees = task.assignees || [];
   if (typeof assignees === 'string') assignees = JSON.parse(assignees);
   assignees = assignees.map((assignee) => ({
     id: Number(assignee.id),
     name: assignee.name,
     isActive: Boolean(assignee.isActive),
+    status: assignee.status,
+    completedAt: assignee.completedAt || null,
   }));
+  const viewerAssignment = user?.role === 'staff' && task.recurringScheduleId
+    ? assignees.find((assignee) => assignee.id === Number(user.id))
+    : null;
   return {
     ...task,
+    overallStatus: task.status,
+    overallCompletedAt: task.completedAt,
+    status: viewerAssignment?.status || task.status,
+    completedAt: viewerAssignment ? viewerAssignment.completedAt : task.completedAt,
     assignees,
     assignedUserIds: assignees.map((assignee) => assignee.id),
     assignedUserId: assignees[0]?.id || null,
@@ -95,7 +121,8 @@ function taskQuery(whereClause = '') {
       t.recurring_schedule_id AS recurringScheduleId, t.scheduled_for AS scheduledFor,
       t.created_at AS createdAt, t.updated_at AS updatedAt,
       COALESCE((SELECT JSON_ARRAYAGG(JSON_OBJECT(
-        'id', assigned.id, 'name', assigned.name, 'isActive', assigned.is_active
+        'id', assigned.id, 'name', assigned.name, 'isActive', assigned.is_active,
+        'status', ta.status, 'completedAt', ta.completed_at
       )) FROM task_assignees ta
         JOIN users assigned ON assigned.id = ta.user_id
         WHERE ta.task_id = t.id), JSON_ARRAY()) AS assignees,
@@ -136,22 +163,40 @@ router.get('/', async (req, res) => {
   } else if (filters.archived === 'exclude') {
     clauses.push('t.archived_at IS NULL');
   }
-  if (filters.status) { clauses.push('t.status = ?'); values.push(filters.status); }
+  if (filters.status && req.user.role === 'staff') {
+    clauses.push(`((t.recurring_schedule_id IS NOT NULL AND EXISTS (
+      SELECT 1 FROM task_assignees status_ta
+      WHERE status_ta.task_id = t.id AND status_ta.user_id = ? AND status_ta.status = ?
+    )) OR (t.recurring_schedule_id IS NULL AND t.status = ?))`);
+    values.push(req.user.id, filters.status, filters.status);
+  } else if (filters.status) {
+    clauses.push('t.status = ?'); values.push(filters.status);
+  }
   if (filters.priority) { clauses.push('t.priority = ?'); values.push(filters.priority); }
   if (filters.assignedUserId && req.user.role !== 'staff') {
     clauses.push('EXISTS (SELECT 1 FROM task_assignees filter_ta WHERE filter_ta.task_id = t.id AND filter_ta.user_id = ?)'); values.push(filters.assignedUserId);
   }
-  if (filters.overdue === 'true') clauses.push("t.due_date < NOW() AND t.status <> 'completed'");
+  if (filters.overdue === 'true' && req.user.role === 'staff') {
+    clauses.push(`t.due_date < NOW() AND (
+      (t.recurring_schedule_id IS NOT NULL AND EXISTS (
+        SELECT 1 FROM task_assignees overdue_ta
+        WHERE overdue_ta.task_id = t.id AND overdue_ta.user_id = ? AND overdue_ta.status <> 'completed'
+      )) OR (t.recurring_schedule_id IS NULL AND t.status <> 'completed')
+    )`);
+    values.push(req.user.id);
+  } else if (filters.overdue === 'true') {
+    clauses.push("t.due_date < NOW() AND t.status <> 'completed'");
+  }
 
   const where = clauses.length ? `WHERE ${clauses.join(' AND ')}` : '';
   const [tasks] = await pool.execute(taskQuery(where), values);
-  res.json({ tasks: tasks.map(normalizeTask) });
+  res.json({ tasks: tasks.map((task) => normalizeTask(task, req.user)) });
 });
 
 router.get('/:id', async (req, res) => {
   const taskId = z.coerce.number().int().positive().parse(req.params.id);
   const [tasks] = await pool.execute(taskQuery('WHERE t.id = ?'), [taskId]);
-  const task = tasks[0] ? normalizeTask(tasks[0]) : null;
+  const task = tasks[0] ? normalizeTask(tasks[0], req.user) : null;
   assertTaskAccess(task, req.user);
 
   const [notes] = await pool.execute(
@@ -204,7 +249,7 @@ router.post('/', allowRoles('admin', 'manager'), async (req, res) => {
   }
   broadcastEvent('tasks.changed', { taskId, action: 'created' });
   const [tasks] = await pool.execute(taskQuery('WHERE t.id = ?'), [taskId]);
-  return res.status(201).json({ task: normalizeTask(tasks[0]) });
+  return res.status(201).json({ task: normalizeTask(tasks[0], req.user) });
 });
 
 router.patch('/:id', allowRoles('admin', 'manager'), async (req, res) => {
@@ -277,7 +322,7 @@ router.patch('/:id', allowRoles('admin', 'manager'), async (req, res) => {
   }
   broadcastEvent('tasks.changed', { taskId, action: 'updated' });
   const [tasks] = await pool.execute(taskQuery('WHERE t.id = ?'), [taskId]);
-  return res.json({ task: normalizeTask(tasks[0]) });
+  return res.json({ task: normalizeTask(tasks[0], req.user) });
 });
 
 router.patch('/:id/status', async (req, res) => {
@@ -289,6 +334,7 @@ router.patch('/:id/status', async (req, res) => {
     await connection.beginTransaction();
     const [rows] = await connection.execute(
       `SELECT t.id, t.title, t.status, t.created_by AS createdBy, t.archived_at AS archivedAt,
+        t.recurring_schedule_id AS recurringScheduleId,
         EXISTS (SELECT 1 FROM task_assignees ta WHERE ta.task_id = t.id AND ta.user_id = ?) AS isAssigned
        FROM tasks t WHERE t.id = ? FOR UPDATE`,
       [req.user.id, taskId],
@@ -301,21 +347,53 @@ router.patch('/:id/status', async (req, res) => {
       throw error;
     }
 
-    await connection.execute(
-      `UPDATE tasks SET status = ?, completed_at = CASE WHEN ? = 'completed' THEN CURRENT_TIMESTAMP ELSE NULL END WHERE id = ?`,
-      [status, status, taskId],
-    );
+    const personalStatus = req.user.role === 'staff' && Boolean(task.recurringScheduleId);
+    let previousStatus = task.status;
+    let overallStatus;
+    if (personalStatus) {
+      const [assignmentRows] = await connection.execute(
+        'SELECT status FROM task_assignees WHERE task_id = ? AND user_id = ? FOR UPDATE',
+        [taskId, req.user.id],
+      );
+      previousStatus = assignmentRows[0].status;
+      await connection.execute(
+        `UPDATE task_assignees SET status = ?,
+          completed_at = CASE WHEN ? = 'completed' THEN COALESCE(completed_at, CURRENT_TIMESTAMP) ELSE NULL END
+         WHERE task_id = ? AND user_id = ?`,
+        [status, status, taskId, req.user.id],
+      );
+      overallStatus = await recalculateTaskStatus(connection, taskId);
+    } else {
+      const [assignmentResult] = await connection.execute(
+        `UPDATE task_assignees SET status = ?,
+          completed_at = CASE WHEN ? = 'completed' THEN COALESCE(completed_at, CURRENT_TIMESTAMP) ELSE NULL END
+         WHERE task_id = ?`,
+        [status, status, taskId],
+      );
+      if (assignmentResult.affectedRows) {
+        overallStatus = await recalculateTaskStatus(connection, taskId);
+      } else {
+        overallStatus = status;
+        await connection.execute(
+          `UPDATE tasks SET status = ?,
+            completed_at = CASE WHEN ? = 'completed' THEN COALESCE(completed_at, CURRENT_TIMESTAMP) ELSE NULL END
+           WHERE id = ?`,
+          [status, status, taskId],
+        );
+      }
+    }
     await connection.execute(
       'INSERT INTO task_history (task_id, old_status, new_status, changed_by) VALUES (?, ?, ?, ?)',
-      [taskId, task.status, status, req.user.id],
+      [taskId, previousStatus, status, req.user.id],
     );
     if (status === 'completed') {
       await connection.execute(
         `UPDATE notifications SET read_at = COALESCE(read_at, NOW())
-         WHERE task_id = ? AND type IN ('task_due_soon', 'task_overdue')`,
-        [taskId],
+         WHERE task_id = ? AND type IN ('task_due_soon', 'task_overdue')
+           AND (? = FALSE OR user_id = ?)`,
+        [taskId, personalStatus, req.user.id],
       );
-      if (Number(task.createdBy) !== Number(req.user.id)) {
+      if (overallStatus === 'completed' && task.status !== 'completed' && Number(task.createdBy) !== Number(req.user.id)) {
         await createNotification({
           userId: task.createdBy,
           type: 'task_completed',
@@ -325,11 +403,17 @@ router.patch('/:id/status', async (req, res) => {
         }, connection);
       }
     }
-    await logActivity(req.user.id, 'task.status_changed', { taskId, from: task.status, to: status }, connection);
+    await logActivity(req.user.id, 'task.status_changed', {
+      taskId,
+      from: previousStatus,
+      to: status,
+      scope: personalStatus ? 'personal' : 'all_assignees',
+      overallStatus,
+    }, connection);
     await connection.commit();
     broadcastEvent('tasks.changed', { taskId, action: 'status_changed' });
     const [tasks] = await pool.execute(taskQuery('WHERE t.id = ?'), [taskId]);
-    return res.json({ task: normalizeTask(tasks[0]) });
+    return res.json({ task: normalizeTask(tasks[0], req.user) });
   } catch (error) {
     await connection.rollback();
     throw error;
@@ -349,7 +433,7 @@ router.patch('/:id/archive', allowRoles('admin'), async (req, res) => {
   await logActivity(req.user.id, archived ? 'task.archived' : 'task.restored', { taskId });
   broadcastEvent('tasks.changed', { taskId, action: archived ? 'archived' : 'restored' });
   const [tasks] = await pool.execute(taskQuery('WHERE t.id = ?'), [taskId]);
-  return res.json({ task: normalizeTask(tasks[0]) });
+  return res.json({ task: normalizeTask(tasks[0], req.user) });
 });
 
 router.post('/:id/notes', async (req, res) => {
