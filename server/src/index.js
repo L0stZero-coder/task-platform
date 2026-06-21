@@ -82,7 +82,7 @@ app.use(notFound);
 app.use(errorHandler);
 
 app.listen(port, '0.0.0.0', () => {
-  console.log(`WYE Task Platform API listening on http://localhost:${port}`);
-  for (const address of lanAddresses()) console.log(`WYE LAN API: http://${address}:${port}`);
+  console.log(`Unitrix Task Platform API listening on http://localhost:${port}`);
+  for (const address of lanAddresses()) console.log(`Unitrix LAN API: http://${address}:${port}`);
   startAutomation();
 });

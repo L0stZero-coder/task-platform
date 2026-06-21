@@ -53,7 +53,7 @@ export default function AppLayout() {
   return (
     <div className="app-shell">
       <aside className={`sidebar ${open ? 'open' : ''}`}>
-        <div className="sidebar-brand-row"><div className="brand"><Warehouse size={24} /><span>WYE</span></div><button className="sidebar-close" onClick={() => setOpen(false)}><X size={20} /></button></div>
+        <div className="sidebar-brand-row"><div className="brand"><Warehouse size={24} /><span>Unitrix</span></div><button className="sidebar-close" onClick={() => setOpen(false)}><X size={20} /></button></div>
         <nav>{links.filter((link) => !link.roles || link.roles.includes(user.role)).map(({ to, label, icon: Icon, badge }) => <NavLink key={to} to={to} onClick={() => setOpen(false)}><Icon size={19} />{label}{badge > 0 && <b className="nav-badge">{badge > 99 ? '99+' : badge}</b>}</NavLink>)}</nav>
         <div className="sidebar-foot"><div className="profile"><span className="profile-avatar">{user.name.split(' ').map((part) => part[0]).slice(0, 2).join('')}</span><div><strong>{user.name}</strong><span>{user.role}</span></div></div><button className="icon-button" onClick={logout} title="Sign out"><LogOut size={18} /></button></div>
       </aside>

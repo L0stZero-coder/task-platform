@@ -41,6 +41,6 @@ export async function downloadApi(path) {
     throw new Error(body.message || 'Download failed.');
   }
   const disposition = response.headers.get('Content-Disposition') || '';
-  const filename = disposition.match(/filename="([^"]+)"/)?.[1] || 'wye-report.csv';
+  const filename = disposition.match(/filename="([^"]+)"/)?.[1] || 'unitrix-report.csv';
   return { blob: await response.blob(), filename };
 }

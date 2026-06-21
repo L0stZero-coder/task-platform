@@ -244,7 +244,7 @@ router.get('/export.csv', async (req, res) => {
   const type = z.enum(reportTypes).parse(req.query.type || 'daily');
   const report = await getReport(type, req.query);
   const { from, to } = report.meta.filters;
-  const filename = `wye-${type}-report-${from}-to-${to}.csv`;
+  const filename = `unitrix-${type}-report-${from}-to-${to}.csv`;
   await logActivity(req.user.id, 'report.csv_exported', { type, from, to, rows: report.tasks.length });
   res.setHeader('Content-Type', 'text/csv; charset=utf-8');
   res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);

@@ -1,5 +1,5 @@
 {
-  "name": "wye-task-platform",
+  "name": "unitrix-task-platform",
   "version": "0.1.0",
   "private": true,
   "workspaces": [

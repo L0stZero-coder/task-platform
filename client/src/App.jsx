@@ -22,7 +22,7 @@ function RoleRoute({ roles, children }) {
 
 function ProtectedApp() {
   const { user, checking } = useAuth();
-  if (checking) return <div className="app-loading">Opening WYE workspace…</div>;
+  if (checking) return <div className="app-loading">Opening Unitrix workspace…</div>;
   if (!user) return <Navigate to="/login" replace />;
 
   return (
@@ -50,7 +50,7 @@ function AppRoutes() {
   const { user, checking } = useAuth();
   return (
     <Routes>
-      <Route path="/login" element={checking ? <div className="app-loading">Opening WYE workspace…</div> : user ? <Navigate to="/board" replace /> : <LoginPage />} />
+      <Route path="/login" element={checking ? <div className="app-loading">Opening Unitrix workspace…</div> : user ? <Navigate to="/board" replace /> : <LoginPage />} />
       <Route path="/*" element={<ProtectedApp />} />
     </Routes>
   );

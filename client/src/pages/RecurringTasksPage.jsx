@@ -81,7 +81,7 @@ export default function RecurringTasksPage() {
           <div className="schedule-facts"><span><b>Assigned team</b>{schedule.assigneeName || 'Unassigned'}</span><span><b>Priority</b><em className={`priority ${schedule.priority}`}>{schedule.priority}</em></span><span><b>Due window</b>{schedule.dueAfterHours} hours</span><span><b>Tasks created</b>{schedule.generatedTasks}</span></div>
           <div className="schedule-time"><CalendarClock size={16} /><span><b>Next run</b>{formatDate(schedule.nextRunAt)}</span><span><b>Last run</b>{formatDate(schedule.lastRunAt)}</span></div>
           <footer><button className="secondary-button" onClick={() => toggle(schedule)}>{schedule.isActive ? <Pause size={15} /> : <Play size={15} />}{schedule.isActive ? 'Pause' : 'Resume'}</button><button className="icon-button bordered" title="Edit schedule" onClick={() => { setEditing(schedule); setModalOpen(true); }}><Edit3 size={16} /></button>{user.role === 'admin' && <button className="icon-button bordered schedule-delete" title="Delete schedule" onClick={() => remove(schedule)}><Trash2 size={16} /></button>}</footer>
-        </article>)}</section> : <section className="empty-page"><Repeat2 size={31} /><h2>No recurring tasks yet</h2><p>Create a daily or weekly schedule and WYE will place each generated task on the normal task board.</p></section>}
+        </article>)}</section> : <section className="empty-page"><Repeat2 size={31} /><h2>No recurring tasks yet</h2><p>Create a daily or weekly schedule and Unitrix will place each generated task on the normal task board.</p></section>}
       </div>
       {modalOpen && <RecurringTaskModal users={users} schedule={editing} onClose={() => { setModalOpen(false); setEditing(null); }} onSaved={saved} />}
     </>

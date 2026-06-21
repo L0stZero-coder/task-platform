@@ -1,4 +1,4 @@
-# WYE Task Platform
+# Unitrix Task Platform
 
 A warehouse task management application for admins, managers, and warehouse staff.
 
@@ -19,7 +19,7 @@ A warehouse task management application for admins, managers, and warehouse staf
 6. Create the first administrator with `npm run seed:admin -w server`.
 7. Start MySQL, the API, and the website together with `npm run dev`.
 
-The WYE frontend runs at `http://localhost:5174` and the API at `http://localhost:4000`.
+The Unitrix frontend runs at `http://localhost:5174` and the API at `http://localhost:4000`.
 
 ## Test on phones over local Wi-Fi
 
@@ -49,4 +49,4 @@ Tasks and recurring schedules can be assigned to multiple staff members. Every a
 
 CSV is an export format only. MySQL is the system of record.
 
-Local MySQL data is stored under `%LOCALAPPDATA%\WYE-Task-Platform` and is not committed to Git.
+Local MySQL data remains under the existing `%LOCALAPPDATA%\WYE-Task-Platform` compatibility path and is not committed to Git.
