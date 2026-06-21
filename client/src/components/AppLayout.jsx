@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { BarChart3, Bell, ClipboardList, LayoutDashboard, ListTodo, LogOut, Menu, Repeat2, UserRoundCog, Users, Warehouse, X } from 'lucide-react';
+import { BarChart3, Bell, ClipboardList, LayoutDashboard, ListTodo, LogOut, Menu, Repeat2, ShieldAlert, UserRoundCog, Users, Warehouse, X } from 'lucide-react';
 import { NavLink, Outlet } from 'react-router-dom';
 import { api } from '../api.js';
 import { useAuth } from '../context/AuthContext.jsx';
@@ -7,12 +7,20 @@ import { useRealtime } from '../context/RealtimeContext.jsx';
 
 export default function AppLayout() {
   const { user, logout } = useAuth();
-  const { notificationRevision } = useRealtime();
+  const { notificationRevision, taskRevision } = useRealtime();
   const [open, setOpen] = useState(false);
   const [unread, setUnread] = useState(0);
+  const [pendingApprovals, setPendingApprovals] = useState(0);
+  const canApprove = ['admin', 'manager'].includes(user.role);
   const loadUnread = useCallback(() => {
     api('/notifications/unread-count').then((result) => setUnread(result.unread)).catch(() => {});
   }, []);
+  const loadPendingApprovals = useCallback(() => {
+    if (!canApprove) return;
+    api('/tasks?approvalStatus=pending&archived=exclude')
+      .then((result) => setPendingApprovals(result.tasks.length))
+      .catch(() => {});
+  }, [canApprove]);
 
   useEffect(() => {
     loadUnread();
@@ -25,6 +33,11 @@ export default function AppLayout() {
     if (notificationRevision) loadUnread();
   }, [loadUnread, notificationRevision]);
 
+  useEffect(() => { loadPendingApprovals(); }, [loadPendingApprovals]);
+  useEffect(() => {
+    if (taskRevision) loadPendingApprovals();
+  }, [loadPendingApprovals, taskRevision]);
+
   const links = [
     { to: '/board', label: 'Task board', icon: ClipboardList },
     { to: '/my-tasks', label: 'My tasks', icon: ListTodo, roles: ['admin', 'manager'] },
@@ -32,6 +45,7 @@ export default function AppLayout() {
     { to: '/reports/daily', label: 'Reports', icon: BarChart3, roles: ['admin', 'manager'] },
     { to: '/recurring-tasks', label: 'Recurring tasks', icon: Repeat2, roles: ['admin', 'manager'] },
     { to: '/notifications', label: 'Notifications', icon: Bell, badge: unread },
+    { to: '/pending-approvals', label: 'Pending approvals', icon: ShieldAlert, badge: pendingApprovals, roles: ['admin', 'manager'] },
     { to: '/team', label: 'Team', icon: Users, roles: ['admin', 'manager'] },
     { to: '/account', label: 'My account', icon: UserRoundCog },
   ];

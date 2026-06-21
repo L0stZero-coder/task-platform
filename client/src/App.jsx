@@ -9,6 +9,7 @@ import LoginPage from './pages/LoginPage.jsx';
 import MyTasksPage from './pages/MyTasksPage.jsx';
 import NotFoundPage from './pages/NotFoundPage.jsx';
 import NotificationsPage from './pages/NotificationsPage.jsx';
+import PendingApprovalsPage from './pages/PendingApprovalsPage.jsx';
 import RecurringTasksPage from './pages/RecurringTasksPage.jsx';
 import ReportsPage from './pages/ReportsPage.jsx';
 import TeamPage from './pages/TeamPage.jsx';
@@ -34,6 +35,7 @@ function ProtectedApp() {
         <Route path="dashboard" element={<DashboardPage />} />
         <Route path="account" element={<AccountPage />} />
         <Route path="notifications" element={<NotificationsPage />} />
+        <Route path="pending-approvals" element={<RoleRoute roles={['admin', 'manager']}><PendingApprovalsPage /></RoleRoute>} />
         <Route path="recurring-tasks" element={<RoleRoute roles={['admin', 'manager']}><RecurringTasksPage /></RoleRoute>} />
         <Route path="reports" element={<RoleRoute roles={['admin', 'manager']}><Navigate to="/reports/daily" replace /></RoleRoute>} />
         <Route path="reports/:reportType" element={<RoleRoute roles={['admin', 'manager']}><ReportsPage /></RoleRoute>} />

@@ -1,4 +1,4 @@
-import { AlertTriangle, Bell, BellRing, CheckCheck, CheckCircle2, Clock3, MessageSquareText, RefreshCw, X } from 'lucide-react';
+import { AlertTriangle, Bell, BellRing, CheckCheck, CheckCircle2, Clock3, MessageSquareText, RefreshCw, ShieldAlert, ShieldCheck, X } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { api } from '../api.js';
@@ -12,6 +12,8 @@ const icons = {
   task_overdue: AlertTriangle,
   task_completed: CheckCircle2,
   task_note_added: MessageSquareText,
+  task_approval_required: ShieldAlert,
+  task_approved: ShieldCheck,
 };
 
 function changed() {

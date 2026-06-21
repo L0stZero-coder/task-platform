@@ -34,6 +34,7 @@ const taskUpdateSchema = z.object({
 const listFiltersSchema = z.object({
   status: z.enum(statuses).optional(),
   priority: z.enum(priorities).optional(),
+  approvalStatus: z.enum(['pending', 'approved']).optional(),
   assignedUserId: z.coerce.number().int().positive().optional(),
   overdue: z.enum(['true', 'false']).optional(),
   archived: z.enum(['exclude', 'only', 'include']).default('exclude'),
@@ -217,6 +218,7 @@ router.get('/', async (req, res) => {
     clauses.push('t.status = ?'); values.push(filters.status);
   }
   if (filters.priority) { clauses.push('t.priority = ?'); values.push(filters.priority); }
+  if (filters.approvalStatus) { clauses.push('t.approval_status = ?'); values.push(filters.approvalStatus); }
   if (filters.assignedUserId && req.user.role !== 'staff') {
     clauses.push('EXISTS (SELECT 1 FROM task_assignees filter_ta WHERE filter_ta.task_id = t.id AND filter_ta.user_id = ?)'); values.push(filters.assignedUserId);
   }
