@@ -36,7 +36,17 @@ npm run dev
 npm run db:start
 npm run check
 npm run build
+npm run preview:built
+npm run backup:db
 npm start
+```
+
+`npm run preview:built` builds the React app and serves the built files through the Node API so you can test refreshes on routes like `/tasks/1`, `/team`, `/reports/daily`, and `/pending-approvals` before hosting.
+
+`npm run backup:db` creates a MySQL dump in `.local/backups`. Restores are intentionally guarded and require an explicit backup file plus `-Force`, for example:
+
+```powershell
+npm run restore:db -- -BackupFile .local\backups\wye_task_platform-20260625-120000.sql -Force
 ```
 
 ## Roles
@@ -50,3 +60,5 @@ Tasks and recurring schedules can be assigned to multiple staff members. Every a
 CSV is an export format only. MySQL is the system of record.
 
 Local MySQL data remains under the existing `%LOCALAPPDATA%\WYE-Task-Platform` compatibility path and is not committed to Git.
+
+For domain and hosting preparation, see `docs/deployment-readiness.md`.

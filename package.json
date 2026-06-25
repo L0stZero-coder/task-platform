@@ -10,6 +10,9 @@
     "db:start": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/start-mysql.ps1",
     "dev": "concurrently -n DB,API,WEB -c yellow,blue,green \"npm run db:start\" \"npm run dev -w server\" \"npm run dev -w client\"",
     "build": "npm run build -w client",
+    "preview:built": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/preview-built.ps1",
+    "backup:db": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/backup-mysql.ps1",
+    "restore:db": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/restore-mysql.ps1",
     "start": "npm run start -w server",
     "check": "npm run lint -w client && npm run lint -w server && npm run build -w client"
   },

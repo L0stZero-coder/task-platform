@@ -1,11 +1,34 @@
 function resolveApiUrl() {
-  const configured = import.meta.env.VITE_API_URL || 'http://localhost:4000/api';
-  const url = new URL(configured, window.location.origin);
+  const configured = import.meta.env.VITE_API_URL;
+  const configuredUrl = configured || defaultApiUrl();
+  const url = new URL(configuredUrl, window.location.origin);
   const loopbackHosts = ['localhost', '127.0.0.1', '::1'];
-  if (loopbackHosts.includes(url.hostname) && !loopbackHosts.includes(window.location.hostname)) {
-    url.hostname = window.location.hostname;
+
+  if (configured && loopbackHosts.includes(url.hostname) && !loopbackHosts.includes(window.location.hostname)) {
+    if (isDevFrontend()) {
+      url.hostname = window.location.hostname;
+    } else {
+      return `${window.location.origin}/api`;
+    }
   }
+
   return url.toString().replace(/\/$/, '');
+}
+
+function defaultApiUrl() {
+  if (isDevFrontend()) {
+    return `${window.location.protocol}//${formatHost(window.location.hostname)}:4000/api`;
+  }
+  return `${window.location.origin}/api`;
+}
+
+function isDevFrontend() {
+  return ['5174', '4173'].includes(window.location.port);
+}
+
+function formatHost(hostname) {
+  if (hostname.includes(':') && !hostname.startsWith('[')) return `[${hostname}]`;
+  return hostname;
 }
 
 export const API_URL = resolveApiUrl();
