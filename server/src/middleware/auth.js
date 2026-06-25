@@ -1,5 +1,6 @@
 import jwt from 'jsonwebtoken';
 import { pool } from '../config/database.js';
+import { getRolePermissions, hasPermission } from '../utils/permissions.js';
 
 export async function authenticate(req, res, next) {
   const header = req.headers.authorization;
@@ -23,13 +24,25 @@ export async function authenticate(req, res, next) {
   if (!rows[0]) {
     return res.status(401).json({ message: 'Your account is inactive or no longer exists.' });
   }
-  req.user = rows[0];
+  req.user = {
+    ...rows[0],
+    permissions: await getRolePermissions(rows[0].role),
+  };
   return next();
 }
 
 export function allowRoles(...roles) {
   return (req, res, next) => {
     if (!roles.includes(req.user.role)) {
+      return res.status(403).json({ message: 'You do not have permission to perform this action.' });
+    }
+    return next();
+  };
+}
+
+export function allowPermission(permission) {
+  return (req, res, next) => {
+    if (!hasPermission(req.user, permission)) {
       return res.status(403).json({ message: 'You do not have permission to perform this action.' });
     }
     return next();

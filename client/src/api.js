@@ -67,3 +67,18 @@ export async function downloadApi(path) {
   const filename = disposition.match(/filename="([^"]+)"/)?.[1] || 'unitrix-report.csv';
   return { blob: await response.blob(), filename };
 }
+
+export async function blobApi(path) {
+  const token = localStorage.getItem('wye_token');
+  const response = await fetch(`${API_URL}${path}`, {
+    headers: token ? { Authorization: `Bearer ${token}` } : {},
+  });
+  if (!response.ok) {
+    const body = await response.json().catch(() => ({}));
+    throw new Error(body.message || 'File request failed.');
+  }
+  return {
+    blob: await response.blob(),
+    contentType: response.headers.get('Content-Type') || 'application/octet-stream',
+  };
+}

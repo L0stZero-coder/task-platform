@@ -1,13 +1,13 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import { pool } from '../config/database.js';
-import { allowRoles } from '../middleware/auth.js';
+import { allowPermission } from '../middleware/auth.js';
 import { logActivity } from '../utils/activity.js';
 
 const router = Router();
 const reportTypes = ['daily', 'weekly', 'staff', 'overdue'];
 
-router.use(allowRoles('admin', 'manager'));
+router.use(allowPermission('reports.view'));
 
 const querySchema = z.object({
   from: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
@@ -250,6 +250,18 @@ router.get('/export.csv', async (req, res) => {
   res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
   res.setHeader('Cache-Control', 'no-store');
   return res.send(reportCsv(report));
+});
+
+router.get('/assignees', async (req, res) => {
+  const [users] = await pool.execute(
+    `SELECT u.id, u.name, u.role, u.is_active AS isActive
+     FROM users u
+     WHERE u.role IN ('manager', 'staff') OR EXISTS (
+       SELECT 1 FROM task_assignees ta WHERE ta.user_id = u.id
+     )
+     ORDER BY u.is_active DESC, u.name ASC`,
+  );
+  return res.json({ users: users.map((user) => ({ ...user, isActive: Boolean(user.isActive), is_active: Number(user.isActive) })) });
 });
 
 router.get('/:type', async (req, res) => {

@@ -1,17 +1,17 @@
 import { useCallback, useEffect, useState } from 'react';
-import { BarChart3, Bell, ClipboardList, LayoutDashboard, ListTodo, LogOut, Menu, Repeat2, ShieldAlert, UserRoundCog, Users, Warehouse, X } from 'lucide-react';
+import { BarChart3, Bell, ClipboardList, LayoutDashboard, ListTodo, LogOut, Menu, Repeat2, ScrollText, Settings, ShieldAlert, UserRoundCog, Users, Warehouse, X } from 'lucide-react';
 import { NavLink, Outlet } from 'react-router-dom';
 import { api } from '../api.js';
 import { useAuth } from '../context/AuthContext.jsx';
 import { useRealtime } from '../context/RealtimeContext.jsx';
 
 export default function AppLayout() {
-  const { user, logout } = useAuth();
+  const { user, logout, hasPermission } = useAuth();
   const { notificationRevision, taskRevision } = useRealtime();
   const [open, setOpen] = useState(false);
   const [unread, setUnread] = useState(0);
   const [pendingApprovals, setPendingApprovals] = useState(0);
-  const canApprove = ['admin', 'manager'].includes(user.role);
+  const canApprove = hasPermission('tasks.approve');
   const loadUnread = useCallback(() => {
     api('/notifications/unread-count').then((result) => setUnread(result.unread)).catch(() => {});
   }, []);
@@ -40,13 +40,15 @@ export default function AppLayout() {
 
   const links = [
     { to: '/board', label: 'Task board', icon: ClipboardList },
-    { to: '/my-tasks', label: 'My tasks', icon: ListTodo, roles: ['admin', 'manager'] },
+    { to: '/my-tasks', label: 'My tasks', icon: ListTodo, permission: 'tasks.edit' },
     { to: '/dashboard', label: 'Dashboard', icon: LayoutDashboard },
-    { to: '/reports/daily', label: 'Reports', icon: BarChart3, roles: ['admin', 'manager'] },
-    { to: '/recurring-tasks', label: 'Recurring tasks', icon: Repeat2, roles: ['admin', 'manager'] },
+    { to: '/reports/daily', label: 'Reports', icon: BarChart3, permission: 'reports.view' },
+    { to: '/recurring-tasks', label: 'Recurring tasks', icon: Repeat2, permission: 'recurring.manage' },
     { to: '/notifications', label: 'Notifications', icon: Bell, badge: unread },
-    { to: '/pending-approvals', label: 'Pending approvals', icon: ShieldAlert, badge: pendingApprovals, roles: ['admin', 'manager'] },
-    { to: '/team', label: 'Team', icon: Users, roles: ['admin', 'manager'] },
+    { to: '/pending-approvals', label: 'Pending approvals', icon: ShieldAlert, badge: pendingApprovals, permission: 'tasks.approve' },
+    { to: '/team', label: 'Team', icon: Users, permission: 'team.view' },
+    { to: '/audit', label: 'Audit log', icon: ScrollText, permission: 'audit.view' },
+    { to: '/settings', label: 'Settings', icon: Settings, permission: 'settings.manage' },
     { to: '/account', label: 'My account', icon: UserRoundCog },
   ];
 
@@ -54,7 +56,7 @@ export default function AppLayout() {
     <div className="app-shell">
       <aside className={`sidebar ${open ? 'open' : ''}`}>
         <div className="sidebar-brand-row"><div className="brand"><Warehouse size={24} /><span>Unitrix</span></div><button className="sidebar-close" onClick={() => setOpen(false)}><X size={20} /></button></div>
-        <nav>{links.filter((link) => !link.roles || link.roles.includes(user.role)).map(({ to, label, icon: Icon, badge }) => <NavLink key={to} to={to} onClick={() => setOpen(false)}><Icon size={19} />{label}{badge > 0 && <b className="nav-badge">{badge > 99 ? '99+' : badge}</b>}</NavLink>)}</nav>
+        <nav>{links.filter((link) => !link.permission || hasPermission(link.permission)).map(({ to, label, icon: Icon, badge }) => <NavLink key={to} to={to} onClick={() => setOpen(false)}><Icon size={19} />{label}{badge > 0 && <b className="nav-badge">{badge > 99 ? '99+' : badge}</b>}</NavLink>)}</nav>
         <div className="sidebar-foot"><div className="profile"><span className="profile-avatar">{user.name.split(' ').map((part) => part[0]).slice(0, 2).join('')}</span><div><strong>{user.name}</strong><span>{user.role}</span></div></div><button className="icon-button" onClick={logout} title="Sign out"><LogOut size={18} /></button></div>
       </aside>
       {open && <button className="sidebar-scrim" onClick={() => setOpen(false)} aria-label="Close menu" />}

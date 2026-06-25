@@ -18,6 +18,7 @@ export function AuthProvider({ children }) {
   const value = useMemo(() => ({
     user,
     checking,
+    hasPermission(permission) { return user?.role === 'admin' || Boolean(user?.permissions?.[permission]); },
     login(result) { localStorage.setItem('wye_token', result.token); setUser(result.user); },
     logout() { localStorage.removeItem('wye_token'); setUser(null); },
   }), [user, checking]);

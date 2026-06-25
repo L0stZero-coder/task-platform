@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import { pool } from '../config/database.js';
-import { allowRoles } from '../middleware/auth.js';
+import { allowPermission, allowRoles } from '../middleware/auth.js';
 import { processAutomation } from '../services/automation.js';
 import { logActivity } from '../utils/activity.js';
 import { broadcastEvent } from '../utils/events.js';
@@ -9,7 +9,7 @@ import { broadcastEvent } from '../utils/events.js';
 const router = Router();
 const priorities = ['low', 'medium', 'high', 'urgent'];
 
-router.use(allowRoles('admin', 'manager'));
+router.use(allowPermission('recurring.manage'));
 
 const scheduleSchema = z.object({
   title: z.string().trim().min(2).max(160),

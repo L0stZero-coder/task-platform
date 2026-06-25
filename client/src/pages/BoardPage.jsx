@@ -17,7 +17,7 @@ export const boardColumns = [
 const initialFilters = { priority: '', assignedUserId: '', status: '', overdue: false, archived: 'exclude' };
 
 export default function BoardPage() {
-  const { user } = useAuth();
+  const { user, hasPermission } = useAuth();
   const { taskRevision } = useRealtime();
   const [tasks, setTasks] = useState([]);
   const [users, setUsers] = useState([]);
@@ -27,15 +27,16 @@ export default function BoardPage() {
   const [loading, setLoading] = useState(true);
   const [createOpen, setCreateOpen] = useState(false);
   const [mobileColumn, setMobileColumn] = useState('todo');
-  const canManage = user.role === 'admin' || user.role === 'manager';
+  const canViewTeam = hasPermission('team.view');
+  const canCreateTasks = hasPermission('tasks.create');
 
   const load = useCallback(async ({ background = false } = {}) => {
     if (!background) setLoading(true);
     setError('');
     try {
       const requests = [
-        api(`/tasks?archived=${canManage ? filters.archived : 'exclude'}`),
-        api(canManage ? '/users' : '/users/assignable'),
+        api(`/tasks?archived=${canViewTeam ? filters.archived : 'exclude'}`),
+        api(canViewTeam ? '/users' : '/users/assignable'),
       ];
       const [taskData, userData] = await Promise.all(requests);
       setTasks(taskData.tasks);
@@ -45,7 +46,7 @@ export default function BoardPage() {
     } finally {
       if (!background) setLoading(false);
     }
-  }, [canManage, filters.archived]);
+  }, [canViewTeam, filters.archived]);
 
   useEffect(() => { load(); }, [load]);
   useEffect(() => {
@@ -93,13 +94,13 @@ export default function BoardPage() {
   return (
     <>
       <div className="page board-page">
-        <PageHeader eyebrow="Live workflow" title="Warehouse task board" description="Drag tasks between columns, or use Move to on mobile. Recurring tasks track each assignee separately." actions={<><label className="search"><Search size={17} /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search tasks" /></label><button className="icon-button bordered" onClick={load} title="Refresh"><RefreshCw size={18} /></button><button className="primary-button" onClick={() => setCreateOpen(true)}><Plus size={18} />New task</button></>} />
+        <PageHeader eyebrow="Live workflow" title="Warehouse task board" description="Drag tasks between columns, or use Move to on mobile. Recurring tasks track each assignee separately." actions={<><label className="search"><Search size={17} /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search tasks" /></label><button className="icon-button bordered" onClick={load} title="Refresh"><RefreshCw size={18} /></button>{canCreateTasks && <button className="primary-button" onClick={() => setCreateOpen(true)}><Plus size={18} />New task</button>}</>} />
         {error && <div className="notice"><AlertTriangle size={17} />{error}<button onClick={() => setError('')}><X size={16} /></button></div>}
-        <section className="filter-bar"><div className="filter-label"><Filter size={15} />Filters{activeFilterCount > 0 && <b>{activeFilterCount}</b>}</div><label>Priority<select value={filters.priority} onChange={(event) => setFilters({ ...filters, priority: event.target.value })}><option value="">All</option><option value="urgent">Urgent</option><option value="high">High</option><option value="medium">Medium</option><option value="low">Low</option></select></label><label>Status<select value={filters.status} onChange={(event) => setFilters({ ...filters, status: event.target.value })}><option value="">All</option>{boardColumns.map((column) => <option key={column.id} value={column.id}>{column.title}</option>)}</select></label>{canManage && <label>Assignee<select value={filters.assignedUserId} onChange={(event) => setFilters({ ...filters, assignedUserId: event.target.value })}><option value="">All team</option>{users.filter((person) => ['manager', 'staff'].includes(person.role) || Number(person.id) === Number(user.id)).map((person) => <option key={person.id} value={person.id}>{person.name}</option>)}</select></label>}{canManage && <label>Archive<select value={filters.archived} onChange={(event) => setFilters({ ...filters, archived: event.target.value })}><option value="exclude">Active only</option><option value="only">Archived only</option><option value="include">All tasks</option></select></label>}<label className="check-filter"><input type="checkbox" checked={filters.overdue} onChange={(event) => setFilters({ ...filters, overdue: event.target.checked })} />Overdue only</label>{activeFilterCount > 0 && <button className="clear-filters" onClick={() => setFilters(initialFilters)}><RotateCcw size={13} />Reset</button>}</section>
+        <section className="filter-bar"><div className="filter-label"><Filter size={15} />Filters{activeFilterCount > 0 && <b>{activeFilterCount}</b>}</div><label>Priority<select value={filters.priority} onChange={(event) => setFilters({ ...filters, priority: event.target.value })}><option value="">All</option><option value="urgent">Urgent</option><option value="high">High</option><option value="medium">Medium</option><option value="low">Low</option></select></label><label>Status<select value={filters.status} onChange={(event) => setFilters({ ...filters, status: event.target.value })}><option value="">All</option>{boardColumns.map((column) => <option key={column.id} value={column.id}>{column.title}</option>)}</select></label>{canViewTeam && <label>Assignee<select value={filters.assignedUserId} onChange={(event) => setFilters({ ...filters, assignedUserId: event.target.value })}><option value="">All team</option>{users.filter((person) => ['manager', 'staff'].includes(person.role) || Number(person.id) === Number(user.id)).map((person) => <option key={person.id} value={person.id}>{person.name}</option>)}</select></label>}{canViewTeam && <label>Archive<select value={filters.archived} onChange={(event) => setFilters({ ...filters, archived: event.target.value })}><option value="exclude">Active only</option><option value="only">Archived only</option><option value="include">All tasks</option></select></label>}<label className="check-filter"><input type="checkbox" checked={filters.overdue} onChange={(event) => setFilters({ ...filters, overdue: event.target.checked })} />Overdue only</label>{activeFilterCount > 0 && <button className="clear-filters" onClick={() => setFilters(initialFilters)}><RotateCcw size={13} />Reset</button>}</section>
         <div className="mobile-column-tabs">{boardColumns.map((column) => <button key={column.id} className={mobileColumn === column.id ? 'active' : ''} onClick={() => setMobileColumn(column.id)}><span style={{ background: column.accent }} />{column.title}<b>{filtered.filter((task) => task.status === column.id).length}</b></button>)}</div>
         {loading ? <div className="loading-state"><RefreshCw className="spin" />Loading tasks…</div> : <section className="kanban">{boardColumns.map((column) => { const items = filtered.filter((task) => task.status === column.id); return <div className={`column mobile-${mobileColumn === column.id ? 'visible' : 'hidden'}`} key={column.id} style={{ '--column-accent': column.accent }} onDragOver={(event) => event.preventDefault()} onDrop={(event) => drop(event, column.id)}><div className="column-head"><span className="column-dot" /><h2>{column.title}</h2><span>{items.length}</span></div><div className="column-body">{items.map((task) => <TaskCard key={task.id} task={task} columns={boardColumns} onDragStart={dragStart} onStatusChange={moveTask} />)}{items.length === 0 && <div className="empty-column">No matching tasks</div>}</div></div>; })}</section>}
       </div>
-      {createOpen && <CreateTaskModal users={users} onClose={() => setCreateOpen(false)} onCreated={(task) => { setTasks((items) => [task, ...items]); setCreateOpen(false); }} />}
+      {createOpen && canCreateTasks && <CreateTaskModal users={users} onClose={() => setCreateOpen(false)} onCreated={(task) => { setTasks((items) => [task, ...items]); setCreateOpen(false); }} />}
     </>
   );
 }

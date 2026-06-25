@@ -8,12 +8,14 @@ import { fileURLToPath } from 'node:url';
 import { checkDatabase } from './config/database.js';
 import { authenticate } from './middleware/auth.js';
 import { errorHandler, notFound } from './middleware/errors.js';
+import auditRoutes from './routes/audit.js';
 import authRoutes from './routes/auth.js';
 import dashboardRoutes from './routes/dashboard.js';
 import eventRoutes from './routes/events.js';
 import notificationRoutes from './routes/notifications.js';
 import recurringTaskRoutes from './routes/recurringTasks.js';
 import reportRoutes from './routes/reports.js';
+import settingsRoutes from './routes/settings.js';
 import taskRoutes from './routes/tasks.js';
 import userRoutes from './routes/users.js';
 import { startAutomation } from './services/automation.js';
@@ -127,11 +129,13 @@ app.get('/api/health', async (req, res) => {
 });
 
 app.use('/api/auth', authRoutes);
+app.use('/api/audit', authenticate, auditRoutes);
 app.use('/api/events', authenticate, eventRoutes);
 app.use('/api/dashboard', authenticate, dashboardRoutes);
 app.use('/api/notifications', authenticate, notificationRoutes);
 app.use('/api/recurring-tasks', authenticate, recurringTaskRoutes);
 app.use('/api/reports', authenticate, reportRoutes);
+app.use('/api/settings', authenticate, settingsRoutes);
 app.use('/api/tasks', authenticate, taskRoutes);
 app.use('/api/users', authenticate, userRoutes);
 

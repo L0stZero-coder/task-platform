@@ -13,6 +13,7 @@
     "preview:built": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/preview-built.ps1",
     "backup:db": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/backup-mysql.ps1",
     "restore:db": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/restore-mysql.ps1",
+    "migration:apply": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/apply-migration.ps1",
     "start": "npm run start -w server",
     "check": "npm run lint -w client && npm run lint -w server && npm run build -w client"
   },

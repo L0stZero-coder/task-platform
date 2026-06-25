@@ -27,7 +27,7 @@ The Unitrix frontend runs at `http://localhost:5174` and the API at `http://loca
 
 Allow TCP ports `5174` and `4000` through Windows Firewall for `LocalSubnet` only. Keep MySQL bound to localhost, do not configure router port forwarding, and use test accounts because local development traffic uses HTTP rather than encrypted HTTPS.
 
-For an existing database, apply new files in `database/migrations` in numeric order. Migration `002_recurring_tasks_notifications.sql` adds recurring schedules, generated-task links, and in-app notifications. Migration `003_multi_assignee_tasks.sql` preserves existing assignments and enables task teams. Migration `005_task_team_leaders_feedback.sql` adds task Team Leaders and Staff performance feedback. Migration `006_staff_task_approval.sql` adds approval for Staff-created tasks before they enter reports and CSV exports.
+For an existing database, apply new files in `database/migrations` in numeric order. Migration `002_recurring_tasks_notifications.sql` adds recurring schedules, generated-task links, and in-app notifications. Migration `003_multi_assignee_tasks.sql` preserves existing assignments and enables task teams. Migration `005_task_team_leaders_feedback.sql` adds task Team Leaders and Staff performance feedback. Migration `006_staff_task_approval.sql` adds approval for Staff-created tasks before they enter reports and CSV exports. Migration `007_director_demo_readiness.sql` adds app settings, role permissions, central audit support, and task photo attachments.
 
 ## Useful commands
 
@@ -56,6 +56,8 @@ npm run restore:db -- -BackupFile .local\backups\wye_task_platform-20260625-1200
 - **Staff:** view assigned tasks, move tasks through the workflow, add notes, and receive notifications.
 
 Tasks and recurring schedules can be assigned to multiple staff members. Every assigned member can access and update the shared task, while reports count the task once and include it in each member's workload. Daily and weekly schedules generate normal tasks automatically. Notification alerts cover assignments, due-soon and overdue work, notes, recurring-task creation, and completion updates.
+
+Director-demo readiness features include a richer executive dashboard, Admin settings for role permissions, a central audit log, and photo evidence attachments on task detail pages.
 
 CSV is an export format only. MySQL is the system of record.
 

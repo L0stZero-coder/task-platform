@@ -2,7 +2,7 @@ import { Router } from 'express';
 import bcrypt from 'bcryptjs';
 import { z } from 'zod';
 import { pool } from '../config/database.js';
-import { allowRoles } from '../middleware/auth.js';
+import { allowPermission } from '../middleware/auth.js';
 import { logActivity } from '../utils/activity.js';
 import { broadcastEvent } from '../utils/events.js';
 import { recalculateTaskStatus } from '../utils/taskStatus.js';
@@ -51,7 +51,7 @@ async function ensureAnotherAdmin(connection, target) {
   }
 }
 
-router.get('/', allowRoles('admin', 'manager'), async (req, res) => {
+router.get('/', allowPermission('team.view'), async (req, res) => {
   const [users] = await pool.execute(
     'SELECT id, name, username, role, is_active, created_at FROM users ORDER BY is_active DESC, name ASC',
   );
@@ -67,8 +67,11 @@ router.get('/assignable', async (req, res) => {
   res.json({ users: users.map((user) => ({ ...user, is_active: Number(user.is_active) })) });
 });
 
-router.post('/', allowRoles('admin'), async (req, res) => {
+router.post('/', allowPermission('team.manage'), async (req, res) => {
   const input = createUserSchema.parse(req.body);
+  if (req.user.role !== 'admin' && input.role === 'admin') {
+    return res.status(403).json({ message: 'Only Admin can create Admin accounts.' });
+  }
   const passwordHash = await bcrypt.hash(input.password, 12);
 
   try {
@@ -88,7 +91,7 @@ router.post('/', allowRoles('admin'), async (req, res) => {
   }
 });
 
-router.patch('/:id', allowRoles('admin'), async (req, res) => {
+router.patch('/:id', allowPermission('team.manage'), async (req, res) => {
   const userId = z.coerce.number().int().positive().parse(req.params.id);
   const input = updateUserSchema.parse(req.body);
   const connection = await pool.getConnection();
@@ -109,6 +112,11 @@ router.patch('/:id', allowRoles('admin'), async (req, res) => {
 
     const nextRole = input.role ?? target.role;
     const nextActive = input.isActive ?? Boolean(target.is_active);
+    if (req.user.role !== 'admin' && (target.role === 'admin' || nextRole === 'admin')) {
+      const error = new Error('Only Admin can edit Admin accounts or assign the Admin role.');
+      error.status = 403;
+      throw error;
+    }
     if (Number(userId) === Number(req.user.id) && !nextActive) {
       const error = new Error('You cannot deactivate your own account.');
       error.status = 400;
@@ -184,9 +192,14 @@ router.patch('/:id', allowRoles('admin'), async (req, res) => {
   }
 });
 
-router.patch('/:id/password', allowRoles('admin'), async (req, res) => {
+router.patch('/:id/password', allowPermission('team.manage'), async (req, res) => {
   const userId = z.coerce.number().int().positive().parse(req.params.id);
   const { password } = resetPasswordSchema.parse(req.body);
+  if (req.user.role !== 'admin') {
+    const [targetRows] = await pool.execute('SELECT role FROM users WHERE id = ? LIMIT 1', [userId]);
+    if (!targetRows[0]) return res.status(404).json({ message: 'User not found.' });
+    if (targetRows[0].role === 'admin') return res.status(403).json({ message: 'Only Admin can reset Admin passwords.' });
+  }
   const passwordHash = await bcrypt.hash(password, 12);
   const [result] = await pool.execute(
     'UPDATE users SET password_hash = ? WHERE id = ?',

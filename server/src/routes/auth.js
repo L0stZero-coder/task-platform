@@ -5,6 +5,7 @@ import { z } from 'zod';
 import { pool } from '../config/database.js';
 import { authenticate } from '../middleware/auth.js';
 import { logActivity } from '../utils/activity.js';
+import { getRolePermissions } from '../utils/permissions.js';
 
 const router = Router();
 
@@ -30,13 +31,14 @@ router.post('/login', async (req, res) => {
     return res.status(401).json({ message: 'Invalid username or password.' });
   }
 
+  const permissions = await getRolePermissions(user.role);
   const payload = { id: user.id, name: user.name, username: user.username, role: user.role };
   const token = jwt.sign(payload, process.env.JWT_SECRET, {
     expiresIn: process.env.JWT_EXPIRES_IN || '8h',
   });
 
   await logActivity(user.id, 'auth.login');
-  return res.json({ token, user: payload });
+  return res.json({ token, user: { ...payload, permissions } });
 });
 
 router.get('/me', authenticate, async (req, res) => {
@@ -45,7 +47,7 @@ router.get('/me', authenticate, async (req, res) => {
     [req.user.id],
   );
   if (!rows[0]) return res.status(401).json({ message: 'Account is no longer active.' });
-  return res.json({ user: rows[0] });
+  return res.json({ user: { ...rows[0], permissions: await getRolePermissions(rows[0].role) } });
 });
 
 router.post('/change-password', authenticate, async (req, res) => {

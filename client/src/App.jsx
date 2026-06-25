@@ -3,6 +3,7 @@ import { AuthProvider, useAuth } from './context/AuthContext.jsx';
 import { RealtimeProvider } from './context/RealtimeContext.jsx';
 import AppLayout from './components/AppLayout.jsx';
 import AccountPage from './pages/AccountPage.jsx';
+import AuditLogPage from './pages/AuditLogPage.jsx';
 import BoardPage from './pages/BoardPage.jsx';
 import DashboardPage from './pages/DashboardPage.jsx';
 import LoginPage from './pages/LoginPage.jsx';
@@ -12,12 +13,13 @@ import NotificationsPage from './pages/NotificationsPage.jsx';
 import PendingApprovalsPage from './pages/PendingApprovalsPage.jsx';
 import RecurringTasksPage from './pages/RecurringTasksPage.jsx';
 import ReportsPage from './pages/ReportsPage.jsx';
+import SettingsPage from './pages/SettingsPage.jsx';
 import TeamPage from './pages/TeamPage.jsx';
 import TaskPage from './pages/TaskPage.jsx';
 
-function RoleRoute({ roles, children }) {
-  const { user } = useAuth();
-  return roles.includes(user.role) ? children : <Navigate to="/board" replace />;
+function PermissionRoute({ permission, children }) {
+  const { hasPermission } = useAuth();
+  return hasPermission(permission) ? children : <Navigate to="/board" replace />;
 }
 
 function ProtectedApp() {
@@ -30,16 +32,18 @@ function ProtectedApp() {
       <Route element={<AppLayout />}>
         <Route index element={<Navigate to="/board" replace />} />
         <Route path="board" element={<BoardPage />} />
-        <Route path="my-tasks" element={<RoleRoute roles={['admin', 'manager']}><MyTasksPage /></RoleRoute>} />
+        <Route path="my-tasks" element={<PermissionRoute permission="tasks.edit"><MyTasksPage /></PermissionRoute>} />
         <Route path="tasks/:taskId" element={<TaskPage />} />
         <Route path="dashboard" element={<DashboardPage />} />
         <Route path="account" element={<AccountPage />} />
         <Route path="notifications" element={<NotificationsPage />} />
-        <Route path="pending-approvals" element={<RoleRoute roles={['admin', 'manager']}><PendingApprovalsPage /></RoleRoute>} />
-        <Route path="recurring-tasks" element={<RoleRoute roles={['admin', 'manager']}><RecurringTasksPage /></RoleRoute>} />
-        <Route path="reports" element={<RoleRoute roles={['admin', 'manager']}><Navigate to="/reports/daily" replace /></RoleRoute>} />
-        <Route path="reports/:reportType" element={<RoleRoute roles={['admin', 'manager']}><ReportsPage /></RoleRoute>} />
-        <Route path="team" element={<RoleRoute roles={['admin', 'manager']}><TeamPage /></RoleRoute>} />
+        <Route path="pending-approvals" element={<PermissionRoute permission="tasks.approve"><PendingApprovalsPage /></PermissionRoute>} />
+        <Route path="recurring-tasks" element={<PermissionRoute permission="recurring.manage"><RecurringTasksPage /></PermissionRoute>} />
+        <Route path="reports" element={<PermissionRoute permission="reports.view"><Navigate to="/reports/daily" replace /></PermissionRoute>} />
+        <Route path="reports/:reportType" element={<PermissionRoute permission="reports.view"><ReportsPage /></PermissionRoute>} />
+        <Route path="team" element={<PermissionRoute permission="team.view"><TeamPage /></PermissionRoute>} />
+        <Route path="audit" element={<PermissionRoute permission="audit.view"><AuditLogPage /></PermissionRoute>} />
+        <Route path="settings" element={<PermissionRoute permission="settings.manage"><SettingsPage /></PermissionRoute>} />
       </Route>
       <Route path="*" element={<NotFoundPage />} />
     </Routes>

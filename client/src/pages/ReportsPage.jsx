@@ -78,7 +78,7 @@ export default function ReportsPage() {
     try {
       const [reportData, userData] = await Promise.all([
         api(`/reports/${type}?${queryString(type, filters)}`),
-        api('/users'),
+        api('/reports/assignees'),
       ]);
       if (requestId !== requestIdRef.current) return;
       setReport(reportData);

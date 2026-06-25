@@ -1,10 +1,15 @@
 import { Router } from 'express';
+import { mkdir, readFile, rm, unlink, writeFile } from 'node:fs/promises';
+import path from 'node:path';
+import { randomUUID } from 'node:crypto';
+import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
 import { pool } from '../config/database.js';
-import { allowRoles } from '../middleware/auth.js';
+import { allowPermission } from '../middleware/auth.js';
 import { logActivity } from '../utils/activity.js';
 import { broadcastEvent } from '../utils/events.js';
 import { createNotification, notifyAssignments } from '../utils/notifications.js';
+import { hasPermission } from '../utils/permissions.js';
 import { recalculateTaskStatus } from '../utils/taskStatus.js';
 
 const router = Router();
@@ -42,11 +47,56 @@ const listFiltersSchema = z.object({
 
 const statusSchema = z.object({ status: z.enum(statuses) });
 const noteSchema = z.object({ note: z.string().trim().min(1).max(2000) });
+const attachmentSchema = z.object({
+  fileName: z.string().trim().min(1).max(180),
+  mimeType: z.enum(['image/jpeg', 'image/png', 'image/webp', 'image/gif']),
+  dataBase64: z.string().min(10),
+});
 const feedbackSchema = z.object({
   rating: z.coerce.number().int().min(1).max(5),
   comment: z.string().trim().min(1).max(2000),
 });
 const archiveSchema = z.object({ archived: z.boolean() });
+const maxAttachmentBytes = Number(process.env.MAX_ATTACHMENT_BYTES || 5 * 1024 * 1024);
+const attachmentStorageRoot = process.env.ATTACHMENT_STORAGE_DIR
+  || fileURLToPath(new URL('../../../.local/task-attachments/', import.meta.url));
+
+function safeFileName(fileName) {
+  const cleaned = [...fileName]
+    .map((character) => (character.charCodeAt(0) < 32 || '<>:"/\\|?*'.includes(character)) ? '-' : character)
+    .join('')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return cleaned.slice(0, 160) || `photo-${Date.now()}`;
+}
+
+function attachmentPath(relativePath) {
+  const resolved = path.resolve(attachmentStorageRoot, relativePath);
+  const root = path.resolve(attachmentStorageRoot);
+  if (!resolved.startsWith(root)) {
+    const error = new Error('Invalid attachment path.');
+    error.status = 400;
+    throw error;
+  }
+  return resolved;
+}
+
+async function removeAttachmentFile(relativePath) {
+  if (!relativePath) return;
+  await unlink(attachmentPath(relativePath)).catch(() => {});
+}
+
+async function loadTaskAccess(connection, taskId, user, lock = false) {
+  const [rows] = await connection.execute(
+    `SELECT t.id, t.title, t.created_by AS createdBy, t.archived_at AS archivedAt,
+      EXISTS (SELECT 1 FROM task_assignees access_ta WHERE access_ta.task_id = t.id AND access_ta.user_id = ?) AS isAssigned
+     FROM tasks t WHERE t.id = ? ${lock ? 'FOR UPDATE' : ''}`,
+    [user.id, taskId],
+  );
+  const task = rows[0];
+  assertTaskAccess(task, user);
+  return task;
+}
 
 async function validateAssignees(assignedUserIds, actor) {
   const uniqueIds = [...new Set(assignedUserIds || [])];
@@ -281,10 +331,132 @@ router.get('/:id', async (req, res) => {
      ORDER BY reviewee.name ASC`,
     canViewAllFeedback ? [taskId] : [taskId, req.user.id],
   );
-  res.json({ task, notes, history, activity, feedback });
+  const [attachments] = await pool.execute(
+    `SELECT a.id, a.task_id AS taskId, a.user_id AS userId, a.file_name AS fileName,
+      a.mime_type AS mimeType, a.file_size AS fileSize, a.created_at AS createdAt,
+      u.name AS userName
+     FROM task_attachments a
+     JOIN users u ON u.id = a.user_id
+     WHERE a.task_id = ?
+     ORDER BY a.created_at DESC`,
+    [taskId],
+  );
+  res.json({ task, notes, history, activity, feedback, attachments });
 });
 
-router.post('/', async (req, res) => {
+router.post('/:id/attachments', async (req, res) => {
+  const taskId = z.coerce.number().int().positive().parse(req.params.id);
+  const input = attachmentSchema.parse(req.body);
+  const base64 = input.dataBase64.includes(',')
+    ? input.dataBase64.slice(input.dataBase64.indexOf(',') + 1)
+    : input.dataBase64;
+  const buffer = Buffer.from(base64, 'base64');
+  if (!buffer.length || buffer.length > maxAttachmentBytes) {
+    return res.status(400).json({ message: `Photos must be between 1 byte and ${Math.round(maxAttachmentBytes / 1024 / 1024)} MB.` });
+  }
+
+  const connection = await pool.getConnection();
+  let attachment;
+  try {
+    await connection.beginTransaction();
+    const task = await loadTaskAccess(connection, taskId, req.user, true);
+    if (task.archivedAt) {
+      const error = new Error('Restore the task before adding photos.');
+      error.status = 400;
+      throw error;
+    }
+
+    const name = safeFileName(input.fileName);
+    const relativePath = `${taskId}/${randomUUID()}-${name}`;
+    const fullPath = attachmentPath(relativePath);
+    await mkdir(path.dirname(fullPath), { recursive: true });
+    await writeFile(fullPath, buffer);
+
+    const [result] = await connection.execute(
+      `INSERT INTO task_attachments (task_id, user_id, file_name, mime_type, file_size, storage_path)
+       VALUES (?, ?, ?, ?, ?, ?)`,
+      [taskId, req.user.id, name, input.mimeType, buffer.length, relativePath],
+    );
+    attachment = {
+      id: result.insertId,
+      taskId,
+      userId: req.user.id,
+      userName: req.user.name,
+      fileName: name,
+      mimeType: input.mimeType,
+      fileSize: buffer.length,
+      createdAt: new Date().toISOString(),
+    };
+    await logActivity(req.user.id, 'task.attachment_added', { taskId, attachmentId: result.insertId }, connection);
+    await connection.commit();
+  } catch (error) {
+    await connection.rollback();
+    throw error;
+  } finally {
+    connection.release();
+  }
+
+  broadcastEvent('tasks.changed', { taskId, action: 'attachment_added' });
+  res.status(201).json({ attachment });
+});
+
+router.get('/:id/attachments/:attachmentId/content', async (req, res) => {
+  const taskId = z.coerce.number().int().positive().parse(req.params.id);
+  const attachmentId = z.coerce.number().int().positive().parse(req.params.attachmentId);
+  await loadTaskAccess(pool, taskId, req.user);
+  const [rows] = await pool.execute(
+    `SELECT file_name AS fileName, mime_type AS mimeType, storage_path AS storagePath
+     FROM task_attachments WHERE id = ? AND task_id = ? LIMIT 1`,
+    [attachmentId, taskId],
+  );
+  const attachment = rows[0];
+  if (!attachment) return res.status(404).json({ message: 'Attachment not found.' });
+  const bytes = await readFile(attachmentPath(attachment.storagePath));
+  res.setHeader('Content-Type', attachment.mimeType);
+  res.setHeader('Content-Disposition', `inline; filename="${attachment.fileName.replaceAll('"', '')}"`);
+  res.setHeader('Cache-Control', 'private, max-age=60');
+  return res.send(bytes);
+});
+
+router.delete('/:id/attachments/:attachmentId', async (req, res) => {
+  const taskId = z.coerce.number().int().positive().parse(req.params.id);
+  const attachmentId = z.coerce.number().int().positive().parse(req.params.attachmentId);
+  const connection = await pool.getConnection();
+  let storagePath;
+  try {
+    await connection.beginTransaction();
+    await loadTaskAccess(connection, taskId, req.user, true);
+    const [rows] = await connection.execute(
+      'SELECT user_id AS userId, storage_path AS storagePath FROM task_attachments WHERE id = ? AND task_id = ? FOR UPDATE',
+      [attachmentId, taskId],
+    );
+    const attachment = rows[0];
+    if (!attachment) {
+      const error = new Error('Attachment not found.');
+      error.status = 404;
+      throw error;
+    }
+    if (Number(attachment.userId) !== Number(req.user.id) && !hasPermission(req.user, 'tasks.delete')) {
+      const error = new Error('You can only delete your own photos.');
+      error.status = 403;
+      throw error;
+    }
+    storagePath = attachment.storagePath;
+    await connection.execute('DELETE FROM task_attachments WHERE id = ?', [attachmentId]);
+    await logActivity(req.user.id, 'task.attachment_deleted', { taskId, attachmentId }, connection);
+    await connection.commit();
+  } catch (error) {
+    await connection.rollback();
+    throw error;
+  } finally {
+    connection.release();
+  }
+  await removeAttachmentFile(storagePath);
+  broadcastEvent('tasks.changed', { taskId, action: 'attachment_deleted' });
+  return res.status(204).send();
+});
+
+router.post('/', allowPermission('tasks.create'), async (req, res) => {
   const input = taskSchema.parse(req.body);
   const assignedUserIds = await validateAssignees(input.assignedUserIds, req.user);
   const teamLeaderUserId = await validateTeamLeader(input.teamLeaderUserId, assignedUserIds);
@@ -333,7 +505,7 @@ router.post('/', async (req, res) => {
   return res.status(201).json({ task: normalizeTask(tasks[0], req.user) });
 });
 
-router.patch('/:id', allowRoles('admin', 'manager'), async (req, res) => {
+router.patch('/:id', allowPermission('tasks.edit'), async (req, res) => {
   const taskId = z.coerce.number().int().positive().parse(req.params.id);
   const input = taskUpdateSchema.parse(req.body);
   const assignedUserIds = Object.hasOwn(input, 'assignedUserIds')
@@ -516,7 +688,7 @@ router.patch('/:id/status', async (req, res) => {
   }
 });
 
-router.patch('/:id/approval', allowRoles('admin', 'manager'), async (req, res) => {
+router.patch('/:id/approval', allowPermission('tasks.approve'), async (req, res) => {
   const taskId = z.coerce.number().int().positive().parse(req.params.id);
   const connection = await pool.getConnection();
 
@@ -660,7 +832,7 @@ router.put('/:id/feedback/:userId', async (req, res) => {
   }
 });
 
-router.patch('/:id/archive', allowRoles('admin'), async (req, res) => {
+router.patch('/:id/archive', allowPermission('tasks.archive'), async (req, res) => {
   const taskId = z.coerce.number().int().positive().parse(req.params.id);
   const { archived } = archiveSchema.parse(req.body);
   const [result] = await pool.execute(
@@ -737,11 +909,17 @@ router.post('/:id/notes', async (req, res) => {
   });
 });
 
-router.delete('/:id', allowRoles('admin', 'manager'), async (req, res) => {
+router.delete('/:id', allowPermission('tasks.delete'), async (req, res) => {
   const taskId = z.coerce.number().int().positive().parse(req.params.id);
   const connection = await pool.getConnection();
+  let attachmentPaths = [];
   try {
     await connection.beginTransaction();
+    const [attachments] = await connection.execute(
+      'SELECT storage_path AS storagePath FROM task_attachments WHERE task_id = ?',
+      [taskId],
+    );
+    attachmentPaths = attachments.map((attachment) => attachment.storagePath);
     await connection.execute('DELETE FROM notifications WHERE task_id = ?', [taskId]);
     const [result] = await connection.execute('DELETE FROM tasks WHERE id = ?', [taskId]);
     if (!result.affectedRows) {
@@ -757,6 +935,8 @@ router.delete('/:id', allowRoles('admin', 'manager'), async (req, res) => {
   } finally {
     connection.release();
   }
+  await Promise.all(attachmentPaths.map((storagePath) => removeAttachmentFile(storagePath)));
+  await rm(attachmentPath(String(taskId)), { recursive: true, force: true }).catch(() => {});
   broadcastEvent('tasks.changed', { taskId, action: 'deleted' });
   return res.status(204).send();
 });
